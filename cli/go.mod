@@ -1,10 +1,12 @@
-module remote-cli
+module remote-manager/cli
 
 go 1.21
 
 require (
-	github.com/google/uuid v1.4.0
 	github.com/gorilla/websocket v1.5.1
+	remote-manager v0.0.0
 )
+
+replace remote-manager => ..
 
 require golang.org/x/net v0.17.0 // indirect

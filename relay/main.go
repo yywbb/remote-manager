@@ -16,34 +16,15 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+
+	"remote-manager/pkg/config"
+	"remote-manager/pkg/crypto"
+	"remote-manager/pkg/protocol"
 )
 
-// Message WebSocket 消息格式
-type Message struct {
-	Type       string                 `json:"type"`
-	CmdID      string                 `json:"cmd_id,omitempty"`
-	Cmd        string                 `json:"cmd,omitempty"`
-	Cwd        string                 `json:"cwd,omitempty"`
-	Timeout    int                    `json:"timeout,omitempty"`
-	Result     map[string]interface{} `json:"result,omitempty"`
-	TransferID string                 `json:"transfer_id,omitempty"`
-	Data       string                 `json:"data,omitempty"`
-	Filename   string                 `json:"filename,omitempty"`
-	AgentID    string                 `json:"agent_id,omitempty"`
-	TargetID   string                 `json:"target_id,omitempty"`
-	APIKey     string                 `json:"api_key,omitempty"`
-	ClientKey  string                 `json:"client_key,omitempty"`
-	KeyName    string                 `json:"key_name,omitempty"`
-	Agents     []string               `json:"agents,omitempty"`
-	Error      string                 `json:"error,omitempty"`
-}
-
-// TrustedKey 受信任的客户端公钥
-type TrustedKey struct {
-	Key       string `json:"key"`
-	Name      string `json:"name"`
-	CreatedAt string `json:"created_at"`
-}
+// 使用公共协议定义
+type Message = protocol.Message
+type TrustedKey = protocol.TrustedKey
 
 // RelayServer 中转服务器
 type RelayServer struct {
@@ -400,36 +381,8 @@ func (s *RelayServer) handleFileToAgent(clientConn *websocket.Conn, msg *Message
 	}
 }
 
-// generateKey 生成随机 API Key
-func generateKey() string {
-	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	b := make([]byte, 32)
-	seed := uint64(time.Now().UnixNano())
-	for i := range b {
-		seed = seed*1103515245 + 12345
-		b[i] = charset[(seed>>16)%uint64(len(charset))]
-	}
-	return string(b)
-}
-
-// ServerConfig 服务器配置
-type ServerConfig struct {
-	Port     int    `json:"port"`
-	Key      string `json:"key"`
-	KeysFile string `json:"keys_file"`
-	LogFile  string `json:"log_file"`
-}
-
-// loadServerConfig 加载配置文件
-func loadServerConfig(file string) *ServerConfig {
-	cfg := &ServerConfig{Port: 8850, KeysFile: "trusted_keys.json"}
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return cfg
-	}
-	json.Unmarshal(data, cfg)
-	return cfg
-}
+// 使用公共配置
+type ServerConfig = config.RelayConfig
 
 func main() {
 	configFile := flag.String("config", "config.json", "Config file")
@@ -439,7 +392,10 @@ func main() {
 	logFile := flag.String("log", "", "Log file")
 	flag.Parse()
 
-	cfg := loadServerConfig(*configFile)
+	cfg, err := config.LoadRelayConfig(*configFile)
+	if err != nil {
+		log.Fatalf("Failed to load config: %v", err)
+	}
 
 	// 设置日志文件
 	logPath := *logFile
@@ -465,7 +421,11 @@ func main() {
 		*keysFile = cfg.KeysFile
 	}
 	if *apiKey == "" {
-		*apiKey = generateKey()
+		var err error
+		*apiKey, err = crypto.GenerateAPIKey()
+		if err != nil {
+			log.Fatalf("Failed to generate API key: %v", err)
+		}
 		log.Printf("Generated API Key: %s", *apiKey)
 	}
 

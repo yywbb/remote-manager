@@ -6,7 +6,6 @@ package main
 import (
 	"bufio"
 	"encoding/base64"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -17,81 +16,15 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+
+	"remote-manager/pkg/config"
+	"remote-manager/pkg/crypto"
+	"remote-manager/pkg/protocol"
 )
 
-// getExeDir 获取可执行文件所在目录
-func getExeDir() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return "."
-	}
-	return filepath.Dir(exe)
-}
-
-// AppConfig 配置文件结构
-type AppConfig struct {
-	Server  string `json:"server"`
-	Key     string `json:"key"`
-	KeyFile string `json:"keyfile"`
-	Target  string `json:"target"`
-}
-
-// loadConfig 加载配置文件
-func loadConfig(configFile string) *AppConfig {
-	config := &AppConfig{
-		Server:  "http://localhost:8850",
-		KeyFile: ".cli_key",
-		Target:  "default",
-	}
-	data, err := os.ReadFile(configFile)
-	if err != nil {
-		return config
-	}
-	json.Unmarshal(data, config)
-	return config
-}
-
-// loadOrCreateKey 加载或创建客户端公钥
-func loadOrCreateKey(keyFile string) string {
-	if data, err := os.ReadFile(keyFile); err == nil {
-		key := strings.TrimSpace(string(data))
-		if len(key) >= 32 {
-			return key
-		}
-	}
-	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	b := make([]byte, 32)
-	seed := uint64(time.Now().UnixNano())
-	for i := range b {
-		seed = seed*1103515245 + 12345
-		b[i] = charset[(seed>>16)%uint64(len(charset))]
-	}
-	key := string(b)
-	os.WriteFile(keyFile, []byte(key), 0600)
-	fmt.Printf("Generated client key: %s\n", key)
-	return key
-}
-
-// Message WebSocket 消息格式
-type Message struct {
-	Type       string                 `json:"type"`
-	CmdID      string                 `json:"cmd_id,omitempty"`
-	Cmd        string                 `json:"cmd,omitempty"`
-	Cwd        string                 `json:"cwd,omitempty"`
-	Timeout    int                    `json:"timeout,omitempty"`
-	Result     map[string]interface{} `json:"result,omitempty"`
-	TransferID string                 `json:"transfer_id,omitempty"`
-	TargetID   string                 `json:"target_id,omitempty"`
-	Data       string                 `json:"data,omitempty"`
-	Filename   string                 `json:"filename,omitempty"`
-	APIKey     string                 `json:"api_key,omitempty"`
-	ClientKey  string                 `json:"client_key,omitempty"`
-	KeyName    string                 `json:"key_name,omitempty"`
-	Agents     []string               `json:"agents,omitempty"`
-	Error      string                 `json:"error,omitempty"`
-}
+// 使用公共协议定义
+type Message = protocol.Message
 
 // Client 客户端结构
 type Client struct {
@@ -196,7 +129,7 @@ func (c *Client) receiveLoop() {
 
 // Execute 执行远程命令
 func (c *Client) Execute(cmd string, timeout int) (*Message, error) {
-	cmdID := uuid.New().String()[:8]
+	cmdID, _ := crypto.GenerateCmdID()
 
 	resultCh := make(chan *Message, 1)
 	c.mu.Lock()
@@ -244,7 +177,7 @@ func (c *Client) Upload(localPath, remotePath string) error {
 		return fmt.Errorf("file too large (max 50MB)")
 	}
 
-	transferID := uuid.New().String()[:8]
+	transferID, _ := crypto.GenerateTransferID()
 
 	// 注册等待结果
 	resultCh := make(chan *Message, 1)
@@ -289,7 +222,7 @@ func (c *Client) Upload(localPath, remotePath string) error {
 
 // Download 从远程下载文件
 func (c *Client) Download(remotePath, localPath string) error {
-	transferID := uuid.New().String()[:8]
+	transferID, _ := crypto.GenerateTransferID()
 	result, err := c.Execute(fmt.Sprintf("__send_file__ %s %s", remotePath, transferID), 120)
 	if err != nil {
 		return err
@@ -369,9 +302,13 @@ func main() {
 
 	cfgPath := *configFile
 	if cfgPath == "" {
-		cfgPath = filepath.Join(getExeDir(), "config.json")
+		cfgPath = filepath.Join(config.GetExeDir(), "config.json")
 	}
-	cfg := loadConfig(cfgPath)
+	cfg, err := config.LoadCLIConfig(cfgPath)
+	if err != nil {
+		fmt.Printf("Warning: Failed to load config: %v\n", err)
+		cfg = config.DefaultCLIConfig()
+	}
 
 	if *serverURL == "" {
 		*serverURL = cfg.Server
@@ -392,7 +329,11 @@ func main() {
 		}
 	}
 
-	clientKey := loadOrCreateKey(*keyFile)
+	clientKey, err := crypto.LoadOrCreateKey(*keyFile)
+	if err != nil {
+		fmt.Printf("Failed to load/create client key: %v\n", err)
+		os.Exit(1)
+	}
 
 	if *apiKey == "" {
 		fmt.Println("Note: Use -key for first registration")

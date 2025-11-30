@@ -25,6 +25,10 @@ import (
 	"github.com/gorilla/websocket"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/transform"
+
+	"remote-manager/pkg/config"
+	"remote-manager/pkg/crypto"
+	"remote-manager/pkg/protocol"
 )
 
 // disableQuickEdit 禁用 Windows 控制台的 Quick Edit 模式
@@ -49,17 +53,11 @@ func disableQuickEdit() {
 	setConsoleMode.Call(handle, uintptr(mode))
 }
 
-// getExeDir 获取可执行文件所在目录
-func getExeDir() string {
-	exe, err := os.Executable()
-	if err != nil {
-		return "."
-	}
-	return filepath.Dir(exe)
-}
+// 使用公共协议定义
+type Message = protocol.Message
 
-// Config 运行时配置
-type Config struct {
+// RuntimeConfig 运行时配置
+type RuntimeConfig struct {
 	ServerURL    string
 	APIKey       string
 	ClientKey    string
@@ -68,100 +66,17 @@ type Config struct {
 	ReconnectSec int
 }
 
-// AppConfig 配置文件结构
-type AppConfig struct {
-	Server   string `json:"server"`
-	Key      string `json:"key"`
-	KeyFile  string `json:"keyfile"`
-	AgentID  string `json:"agent_id"`
-	IDFile   string `json:"idfile"`
-}
-
-// loadConfig 加载配置文件
-func loadConfig(configFile string) *AppConfig {
-	config := &AppConfig{
-		Server:  "http://localhost:8850",
-		KeyFile: ".agent_key",
-	}
-	data, err := os.ReadFile(configFile)
-	if err != nil {
-		return config
-	}
-	json.Unmarshal(data, config)
-	return config
-}
-
-// loadOrCreateAgentID 加载或创建 Agent ID
-func loadOrCreateAgentID(idFile string) string {
-	if data, err := os.ReadFile(idFile); err == nil {
-		id := strings.TrimSpace(string(data))
-		if len(id) >= 8 {
-			return id
-		}
-	}
-	// 生成格式: AGENT-XXXXXXXX
-	const charset = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	b := make([]byte, 8)
-	seed := uint64(time.Now().UnixNano())
-	for i := range b {
-		seed = seed*1103515245 + 12345
-		b[i] = charset[(seed>>16)%uint64(len(charset))]
-	}
-	id := "AGENT-" + string(b)
-	os.WriteFile(idFile, []byte(id), 0600)
-	fmt.Printf("Generated Agent ID: %s\n", id)
-	return id
-}
-
-// loadOrCreateKey 加载或创建客户端公钥
-func loadOrCreateKey(keyFile string) string {
-	if data, err := os.ReadFile(keyFile); err == nil {
-		key := strings.TrimSpace(string(data))
-		if len(key) >= 32 {
-			return key
-		}
-	}
-	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	b := make([]byte, 32)
-	seed := uint64(time.Now().UnixNano())
-	for i := range b {
-		seed = seed*1103515245 + 12345
-		b[i] = charset[(seed>>16)%uint64(len(charset))]
-	}
-	key := string(b)
-	os.WriteFile(keyFile, []byte(key), 0600)
-	fmt.Printf("Generated client key: %s\n", key)
-	return key
-}
-
-// Message WebSocket 消息格式
-type Message struct {
-	Type       string                 `json:"type"`
-	CmdID      string                 `json:"cmd_id,omitempty"`
-	Cmd        string                 `json:"cmd,omitempty"`
-	Cwd        string                 `json:"cwd,omitempty"`
-	Timeout    int                    `json:"timeout,omitempty"`
-	Result     map[string]interface{} `json:"result,omitempty"`
-	TransferID string                 `json:"transfer_id,omitempty"`
-	Data       string                 `json:"data,omitempty"`
-	Filename   string                 `json:"filename,omitempty"`
-	AgentID    string                 `json:"agent_id,omitempty"`
-	APIKey     string                 `json:"api_key,omitempty"`
-	ClientKey  string                 `json:"client_key,omitempty"`
-	Error      string                 `json:"error,omitempty"`
-}
-
 // Agent WebSocket 代理
 type Agent struct {
-	config  *Config
+	config  *RuntimeConfig
 	conn    *websocket.Conn
 	connMu  sync.Mutex
 	cwd     string
 }
 
 // NewAgent 创建代理实例
-func NewAgent(config *Config) *Agent {
-	return &Agent{config: config}
+func NewAgent(cfg *RuntimeConfig) *Agent {
+	return &Agent{config: cfg}
 }
 
 // writeJSON 安全写入 JSON 消息
@@ -610,9 +525,13 @@ func main() {
 
 	cfgPath := *configFile
 	if cfgPath == "" {
-		cfgPath = filepath.Join(getExeDir(), "config.json")
+		cfgPath = filepath.Join(config.GetExeDir(), "config.json")
 	}
-	cfg := loadConfig(cfgPath)
+	cfg, err := config.LoadAgentConfig(cfgPath)
+	if err != nil {
+		fmt.Printf("Warning: Failed to load config: %v\n", err)
+		cfg = config.DefaultAgentConfig()
+	}
 
 	if *serverURL == "" {
 		*serverURL = cfg.Server
@@ -631,21 +550,30 @@ func main() {
 	if idFile == "" {
 		idFile = ".agent_id"
 	}
-	idFile = filepath.Join(getExeDir(), idFile)
+	idFile = filepath.Join(config.GetExeDir(), idFile)
 	
 	if *agentID == "" {
 		*agentID = cfg.AgentID
 	}
 	if *agentID == "" {
-		*agentID = loadOrCreateAgentID(idFile)
+		*agentID, err = crypto.LoadOrCreateAgentID(idFile)
+		if err != nil {
+			fmt.Printf("Failed to load/create agent ID: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("Generated Agent ID: %s\n", *agentID)
 	}
 
-	clientKey := loadOrCreateKey(*keyFile)
+	clientKey, err := crypto.LoadOrCreateKey(*keyFile)
+	if err != nil {
+		fmt.Printf("Failed to load/create client key: %v\n", err)
+		os.Exit(1)
+	}
 	fmt.Printf("Server: %s\n", *serverURL)
 	fmt.Printf("Agent ID: %s\n", *agentID)
 	fmt.Printf("Key: %s...\n", clientKey[:16])
 
-	config := &Config{
+	runtimeCfg := &RuntimeConfig{
 		ServerURL:    *serverURL,
 		APIKey:       *apiKey,
 		ClientKey:    clientKey,
@@ -653,6 +581,6 @@ func main() {
 		AgentID:      *agentID,
 		ReconnectSec: *reconnect,
 	}
-	agent := NewAgent(config)
+	agent := NewAgent(runtimeCfg)
 	agent.Run()
 }

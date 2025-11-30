@@ -1,0 +1,201 @@
+// Package config 提供配置管理功能
+package config
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+)
+
+// RelayConfig Relay 服务器配置
+type RelayConfig struct {
+	Port     int    `json:"port"`
+	Key      string `json:"key"`
+	KeysFile string `json:"keys_file"`
+	LogFile  string `json:"log_file"`
+	TLS      struct {
+		Enabled  bool   `json:"enabled"`
+		CertFile string `json:"cert_file"`
+		KeyFile  string `json:"key_file"`
+	} `json:"tls"`
+}
+
+// AgentConfig Agent 配置
+type AgentConfig struct {
+	Server       string `json:"server"`
+	Key          string `json:"key"`
+	KeyFile      string `json:"keyfile"`
+	AgentID      string `json:"agent_id"`
+	IDFile       string `json:"idfile"`
+	ReconnectSec int    `json:"reconnect_sec"`
+}
+
+// CLIConfig CLI 客户端配置
+type CLIConfig struct {
+	Server  string `json:"server"`
+	Key     string `json:"key"`
+	KeyFile string `json:"keyfile"`
+	Target  string `json:"target"`
+	Timeout int    `json:"timeout"`
+}
+
+// DefaultRelayConfig 返回默认 Relay 配置
+func DefaultRelayConfig() *RelayConfig {
+	return &RelayConfig{
+		Port:     8850,
+		KeysFile: "trusted_keys.json",
+	}
+}
+
+// DefaultAgentConfig 返回默认 Agent 配置
+func DefaultAgentConfig() *AgentConfig {
+	return &AgentConfig{
+		Server:       "http://localhost:8850",
+		KeyFile:      ".agent_key",
+		IDFile:       ".agent_id",
+		ReconnectSec: 5,
+	}
+}
+
+// DefaultCLIConfig 返回默认 CLI 配置
+func DefaultCLIConfig() *CLIConfig {
+	return &CLIConfig{
+		Server:  "http://localhost:8850",
+		KeyFile: ".cli_key",
+		Target:  "default",
+		Timeout: 60,
+	}
+}
+
+// LoadRelayConfig 加载 Relay 配置
+func LoadRelayConfig(configFile string) (*RelayConfig, error) {
+	cfg := DefaultRelayConfig()
+	if err := loadJSON(configFile, cfg); err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("failed to load relay config: %w", err)
+	}
+	applyRelayEnv(cfg)
+	if err := validateRelayConfig(cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// LoadAgentConfig 加载 Agent 配置
+func LoadAgentConfig(configFile string) (*AgentConfig, error) {
+	cfg := DefaultAgentConfig()
+	if err := loadJSON(configFile, cfg); err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("failed to load agent config: %w", err)
+	}
+	applyAgentEnv(cfg)
+	if err := validateAgentConfig(cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// LoadCLIConfig 加载 CLI 配置
+func LoadCLIConfig(configFile string) (*CLIConfig, error) {
+	cfg := DefaultCLIConfig()
+	if err := loadJSON(configFile, cfg); err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("failed to load cli config: %w", err)
+	}
+	applyCLIEnv(cfg)
+	if err := validateCLIConfig(cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// loadJSON 从 JSON 文件加载配置
+func loadJSON(file string, v interface{}) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}
+
+// applyRelayEnv 应用环境变量覆盖 Relay 配置
+func applyRelayEnv(cfg *RelayConfig) {
+	if port := os.Getenv("RELAY_PORT"); port != "" {
+		if p, err := strconv.Atoi(port); err == nil {
+			cfg.Port = p
+		}
+	}
+	if key := os.Getenv("RELAY_API_KEY"); key != "" {
+		cfg.Key = key
+	}
+	if keysFile := os.Getenv("RELAY_KEYS_FILE"); keysFile != "" {
+		cfg.KeysFile = keysFile
+	}
+	if logFile := os.Getenv("RELAY_LOG_FILE"); logFile != "" {
+		cfg.LogFile = logFile
+	}
+}
+
+// applyAgentEnv 应用环境变量覆盖 Agent 配置
+func applyAgentEnv(cfg *AgentConfig) {
+	if server := os.Getenv("AGENT_SERVER"); server != "" {
+		cfg.Server = server
+	}
+	if key := os.Getenv("AGENT_API_KEY"); key != "" {
+		cfg.Key = key
+	}
+	if agentID := os.Getenv("AGENT_ID"); agentID != "" {
+		cfg.AgentID = agentID
+	}
+}
+
+// applyCLIEnv 应用环境变量覆盖 CLI 配置
+func applyCLIEnv(cfg *CLIConfig) {
+	if server := os.Getenv("CLI_SERVER"); server != "" {
+		cfg.Server = server
+	}
+	if key := os.Getenv("CLI_API_KEY"); key != "" {
+		cfg.Key = key
+	}
+	if target := os.Getenv("CLI_TARGET"); target != "" {
+		cfg.Target = target
+	}
+}
+
+// validateRelayConfig 验证 Relay 配置
+func validateRelayConfig(cfg *RelayConfig) error {
+	if cfg.Port <= 0 || cfg.Port > 65535 {
+		return fmt.Errorf("invalid port: %d (must be 1-65535)", cfg.Port)
+	}
+	return nil
+}
+
+// validateAgentConfig 验证 Agent 配置
+func validateAgentConfig(cfg *AgentConfig) error {
+	if cfg.Server == "" {
+		return fmt.Errorf("server URL is required")
+	}
+	if cfg.ReconnectSec < 1 {
+		cfg.ReconnectSec = 5
+	}
+	return nil
+}
+
+// validateCLIConfig 验证 CLI 配置
+func validateCLIConfig(cfg *CLIConfig) error {
+	if cfg.Server == "" {
+		return fmt.Errorf("server URL is required")
+	}
+	if cfg.Timeout < 1 {
+		cfg.Timeout = 60
+	}
+	return nil
+}
+
+// GetExeDir 获取可执行文件所在目录
+func GetExeDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "."
+	}
+	return filepath.Dir(exe)
+}

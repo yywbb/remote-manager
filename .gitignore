@@ -11,7 +11,7 @@ remote-cli
 trusted_keys.json
 
 # Go 缓存
-go.sum
+# go.sum 文件现在需要跟踪以保证依赖一致性
 
 # IDE
 .idea/
