@@ -224,6 +224,14 @@ func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
 			if ok {
 				ch <- &msg
 			}
+		case "chunk_result":
+			// 分片结果，TransferID 格式为 "transferID-chunkIndex"
+			s.mu.RLock()
+			ch, ok := s.pending[msg.TransferID]
+			s.mu.RUnlock()
+			if ok {
+				ch <- &msg
+			}
 		case "file_upload":
 			s.mu.Lock()
 			s.files[msg.TransferID] = &msg
@@ -358,6 +366,9 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 		case "file_to_agent":
 			// 直接转发文件给 Agent
 			go s.handleFileToAgent(conn, &msg)
+		case "file_chunk":
+			// 分片传输
+			go s.handleFileChunk(conn, &msg)
 		case "file_download":
 			s.mu.RLock()
 			file, ok := s.files[msg.TransferID]
@@ -556,6 +567,63 @@ func (s *RelayServer) handleFileToAgent(clientConn *websocket.Conn, msg *Message
 		clientConn.WriteJSON(result)
 	case <-time.After(120 * time.Second):
 		clientConn.WriteJSON(Message{Type: "file_result", TransferID: msg.TransferID, Error: "Timeout"})
+	}
+}
+
+// handleFileChunk 处理分片上传
+func (s *RelayServer) handleFileChunk(clientConn *websocket.Conn, msg *Message) {
+	targetID := msg.TargetID
+	if targetID == "" {
+		targetID = "default"
+	}
+
+	s.mu.RLock()
+	agentConn, ok := s.agents[targetID]
+	s.mu.RUnlock()
+
+	if !ok {
+		chunkID := fmt.Sprintf("%s-%d", msg.TransferID, msg.ChunkIndex)
+		clientConn.WriteJSON(Message{Type: "chunk_result", TransferID: chunkID, Error: fmt.Sprintf("Agent '%s' not connected", targetID)})
+		return
+	}
+
+	// 注册等待结果
+	chunkID := fmt.Sprintf("%s-%d", msg.TransferID, msg.ChunkIndex)
+	resultCh := make(chan *Message, 1)
+	s.mu.Lock()
+	s.pending[chunkID] = resultCh
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, chunkID)
+		s.mu.Unlock()
+	}()
+
+	// 转发给 Agent
+	agentConn.SetWriteDeadline(time.Now().Add(60 * time.Second))
+	err := agentConn.WriteJSON(Message{
+		Type:        "save_chunk",
+		TransferID:  msg.TransferID,
+		Filename:    msg.Filename,
+		Data:        msg.Data,
+		Cmd:         msg.Cmd,
+		ChunkIndex:  msg.ChunkIndex,
+		TotalChunks: msg.TotalChunks,
+		TotalSize:   msg.TotalSize,
+		ChunkSize:   msg.ChunkSize,
+	})
+	agentConn.SetWriteDeadline(time.Time{})
+	if err != nil {
+		clientConn.WriteJSON(Message{Type: "chunk_result", TransferID: chunkID, Error: "Send to agent failed: " + err.Error()})
+		return
+	}
+
+	// 等待 Agent 返回结果
+	select {
+	case result := <-resultCh:
+		clientConn.WriteJSON(result)
+	case <-time.After(60 * time.Second):
+		clientConn.WriteJSON(Message{Type: "chunk_result", TransferID: chunkID, Error: "Timeout"})
 	}
 }
 

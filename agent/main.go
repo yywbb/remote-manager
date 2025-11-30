@@ -42,17 +42,32 @@ type RuntimeConfig struct {
 	ReconnectSec int
 }
 
+// ChunkInfo 分片信息
+type ChunkInfo struct {
+	TotalChunks int
+	TotalSize   int64
+	Filename    string
+	DestPath    string
+	Chunks      map[int][]byte
+	ReceivedAt  time.Time
+}
+
 // Agent WebSocket 代理
 type Agent struct {
-	config *RuntimeConfig
-	conn   *websocket.Conn
-	connMu sync.Mutex
-	cwd    string
+	config   *RuntimeConfig
+	conn     *websocket.Conn
+	connMu   sync.Mutex
+	cwd      string
+	chunks   map[string]*ChunkInfo // 分片缓存 key=transferID
+	chunksMu sync.Mutex
 }
 
 // NewAgent 创建代理实例
 func NewAgent(cfg *RuntimeConfig) *Agent {
-	return &Agent{config: cfg}
+	return &Agent{
+		config: cfg,
+		chunks: make(map[string]*ChunkInfo),
+	}
 }
 
 // writeJSON 安全写入 JSON 消息
@@ -342,6 +357,92 @@ func (a *Agent) saveFile(msg *Message) map[string]interface{} {
 	}
 }
 
+// saveChunk 保存分片并在完成后组装文件
+func (a *Agent) saveChunk(msg *Message) (map[string]interface{}, bool) {
+	transferID := msg.TransferID
+	chunkIndex := msg.ChunkIndex
+	totalChunks := msg.TotalChunks
+
+	// 解码分片数据
+	chunkData, err := base64.StdEncoding.DecodeString(msg.Data)
+	if err != nil {
+		return map[string]interface{}{"error": fmt.Sprintf("Decode chunk failed: %v", err)}, false
+	}
+
+	a.chunksMu.Lock()
+	defer a.chunksMu.Unlock()
+
+	// 初始化分片信息
+	if _, exists := a.chunks[transferID]; !exists {
+		a.chunks[transferID] = &ChunkInfo{
+			TotalChunks: totalChunks,
+			TotalSize:   msg.TotalSize,
+			Filename:    msg.Filename,
+			DestPath:    msg.Cmd,
+			Chunks:      make(map[int][]byte),
+			ReceivedAt:  time.Now(),
+		}
+	}
+	info := a.chunks[transferID]
+
+	// 保存分片
+	info.Chunks[chunkIndex] = chunkData
+	fmt.Printf("  Chunk %d/%d received (%d bytes)\n", chunkIndex+1, totalChunks, len(chunkData))
+
+	// 检查是否所有分片都已接收
+	if len(info.Chunks) < totalChunks {
+		return map[string]interface{}{
+			"success":     true,
+			"chunk_index": chunkIndex,
+			"received":    len(info.Chunks),
+			"total":       totalChunks,
+		}, false
+	}
+
+	// 所有分片已接收，组装文件
+	fmt.Printf("  All chunks received, assembling file...\n")
+	var fullData []byte
+	for i := 0; i < totalChunks; i++ {
+		chunk, ok := info.Chunks[i]
+		if !ok {
+			delete(a.chunks, transferID)
+			return map[string]interface{}{"error": fmt.Sprintf("Missing chunk %d", i)}, false
+		}
+		fullData = append(fullData, chunk...)
+	}
+
+	// 确定目标路径
+	destPath := info.DestPath
+	if destPath == "" {
+		destPath = info.Filename
+	}
+	destPath = a.resolvePath(destPath)
+
+	// 如果目标是目录，使用原文件名
+	if stat, err := os.Stat(destPath); err == nil && stat.IsDir() {
+		destPath = filepath.Join(destPath, info.Filename)
+	}
+
+	// 创建父目录
+	os.MkdirAll(filepath.Dir(destPath), 0755)
+
+	// 写入文件
+	if err := os.WriteFile(destPath, fullData, 0644); err != nil {
+		delete(a.chunks, transferID)
+		return map[string]interface{}{"error": fmt.Sprintf("Write failed: %v", err)}, false
+	}
+
+	// 清理分片缓存
+	delete(a.chunks, transferID)
+
+	fmt.Printf("  Saved: %s (%d bytes)\n", destPath, len(fullData))
+	return map[string]interface{}{
+		"success":    true,
+		"stdout":     fmt.Sprintf("Saved: %s (%d bytes)\n", destPath, len(fullData)),
+		"returncode": 0,
+	}, true
+}
+
 // sendFile 发送文件（通过 WebSocket）
 func (a *Agent) sendFile(srcPath, transferID string) map[string]interface{} {
 	srcPath = a.resolvePath(srcPath)
@@ -480,6 +581,26 @@ func (a *Agent) Run() {
 					resp := Message{Type: "file_result", TransferID: m.TransferID, Result: result}
 					if errMsg, ok := result["error"].(string); ok && errMsg != "" {
 						resp.Error = errMsg
+					}
+					a.writeJSON(resp)
+					os.Stdout.Sync()
+				}(msg)
+			case "save_chunk":
+				// 异步保存分片
+				go func(m Message) {
+					fmt.Printf("[Chunk] %s chunk %d/%d\n", m.Filename, m.ChunkIndex+1, m.TotalChunks)
+					os.Stdout.Sync()
+					result, completed := a.saveChunk(&m)
+					chunkID := fmt.Sprintf("%s-%d", m.TransferID, m.ChunkIndex)
+					resp := Message{Type: "chunk_result", TransferID: chunkID, Result: result}
+					if errMsg, ok := result["error"].(string); ok && errMsg != "" {
+						resp.Error = errMsg
+					}
+					if completed {
+						// 最后一个分片，发送完成消息
+						if stdout, ok := result["stdout"].(string); ok {
+							fmt.Print(stdout)
+						}
 					}
 					a.writeJSON(resp)
 					os.Stdout.Sync()

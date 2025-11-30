@@ -36,6 +36,7 @@ type Client struct {
 	localCwd  string
 	pending   map[string]chan *Message
 	mu        sync.Mutex
+	wsMu      sync.Mutex // websocket 写入锁
 }
 
 // NewClient 创建客户端实例
@@ -63,7 +64,7 @@ func (c *Client) Connect() error {
 	}
 	c.conn = conn
 
-	conn.WriteJSON(Message{APIKey: c.apiKey, ClientKey: c.clientKey, KeyName: "cli"})
+	c.writeJSON(Message{APIKey: c.apiKey, ClientKey: c.clientKey, KeyName: "cli"})
 
 	var resp Message
 	if err := conn.ReadJSON(&resp); err != nil {
@@ -77,6 +78,13 @@ func (c *Client) Connect() error {
 
 	go c.receiveLoop()
 	return nil
+}
+
+// writeJSON 线程安全的 JSON 写入
+func (c *Client) writeJSON(v interface{}) error {
+	c.wsMu.Lock()
+	defer c.wsMu.Unlock()
+	return c.conn.WriteJSON(v)
 }
 
 // receiveLoop 接收消息循环
@@ -123,6 +131,14 @@ func (c *Client) receiveLoop() {
 			if ok {
 				ch <- &msg
 			}
+		case "chunk_result":
+			// 分片结果，TransferID 格式为 "transferID-chunkIndex"
+			c.mu.Lock()
+			ch, ok := c.pending[msg.TransferID]
+			c.mu.Unlock()
+			if ok {
+				ch <- &msg
+			}
 		}
 	}
 }
@@ -142,7 +158,7 @@ func (c *Client) Execute(cmd string, timeout int) (*Message, error) {
 		c.mu.Unlock()
 	}()
 
-	err := c.conn.WriteJSON(Message{
+	err := c.writeJSON(Message{
 		Type: "exec", CmdID: cmdID, Cmd: cmd, TargetID: c.targetID, Timeout: timeout,
 	})
 	if err != nil {
@@ -159,10 +175,14 @@ func (c *Client) Execute(cmd string, timeout int) (*Message, error) {
 
 // ListAgents 列出在线 Agent
 func (c *Client) ListAgents() error {
-	return c.conn.WriteJSON(Message{Type: "list_agents"})
+	return c.writeJSON(Message{Type: "list_agents"})
 }
 
-// Upload 上传文件到远程
+// 分片大小常量
+const ChunkSize = 1 * 1024 * 1024 // 1MB per chunk
+const MaxFileSize = 100 * 1024 * 1024 // 100MB max
+
+// Upload 上传文件到远程（支持分片和断点续传）
 func (c *Client) Upload(localPath, remotePath string) error {
 	if !filepath.IsAbs(localPath) {
 		localPath = filepath.Join(c.localCwd, localPath)
@@ -173,13 +193,26 @@ func (c *Client) Upload(localPath, remotePath string) error {
 	}
 
 	// 安全检查：限制文件大小 (100MB)
-	if len(data) > 100*1024*1024 {
+	if len(data) > MaxFileSize {
 		return fmt.Errorf("file too large (max 100MB)")
 	}
 
+	totalSize := len(data)
+	totalChunks := (totalSize + ChunkSize - 1) / ChunkSize
+	
+	// 小文件直接发送（< 1MB）
+	if totalChunks == 1 {
+		return c.uploadSingleFile(localPath, remotePath, data)
+	}
+
+	// 大文件分片上传
+	return c.uploadChunked(localPath, remotePath, data, totalChunks)
+}
+
+// uploadSingleFile 上传小文件（单次传输）
+func (c *Client) uploadSingleFile(localPath, remotePath string, data []byte) error {
 	transferID, _ := crypto.GenerateTransferID()
 
-	// 注册等待结果
 	resultCh := make(chan *Message, 1)
 	c.mu.Lock()
 	c.pending[transferID] = resultCh
@@ -190,20 +223,18 @@ func (c *Client) Upload(localPath, remotePath string) error {
 		c.mu.Unlock()
 	}()
 
-	// 直接发送文件给 Agent
-	err = c.conn.WriteJSON(Message{
+	err := c.writeJSON(Message{
 		Type:       "file_to_agent",
 		TransferID: transferID,
 		TargetID:   c.targetID,
 		Filename:   filepath.Base(localPath),
 		Data:       base64.StdEncoding.EncodeToString(data),
-		Cmd:        remotePath, // 目标路径
+		Cmd:        remotePath,
 	})
 	if err != nil {
 		return err
 	}
 
-	// 等待结果
 	select {
 	case result := <-resultCh:
 		if result.Error != "" {
@@ -218,6 +249,109 @@ func (c *Client) Upload(localPath, remotePath string) error {
 	case <-time.After(120 * time.Second):
 		return fmt.Errorf("upload timeout")
 	}
+}
+
+// uploadChunked 分片上传大文件
+func (c *Client) uploadChunked(localPath, remotePath string, data []byte, totalChunks int) error {
+	transferID, _ := crypto.GenerateTransferID()
+	totalSize := int64(len(data))
+	filename := filepath.Base(localPath)
+	
+	fmt.Printf("Uploading in %d chunks (%.2f MB)...\n", totalChunks, float64(totalSize)/1024/1024)
+
+	// 尝试获取已上传的分片（断点续传）
+	startChunk := c.getUploadProgress(transferID)
+	if startChunk > 0 {
+		fmt.Printf("Resuming from chunk %d/%d\n", startChunk+1, totalChunks)
+	}
+
+	for i := startChunk; i < totalChunks; i++ {
+		start := i * ChunkSize
+		end := start + ChunkSize
+		if end > len(data) {
+			end = len(data)
+		}
+		chunkData := data[start:end]
+
+		// 为每个分片创建等待通道
+		chunkResultCh := make(chan *Message, 1)
+		chunkID := fmt.Sprintf("%s-%d", transferID, i)
+		c.mu.Lock()
+		c.pending[chunkID] = chunkResultCh
+		c.mu.Unlock()
+
+		// 发送分片
+		err := c.writeJSON(Message{
+			Type:        "file_chunk",
+			TransferID:  transferID,
+			TargetID:    c.targetID,
+			Filename:    filename,
+			Data:        base64.StdEncoding.EncodeToString(chunkData),
+			Cmd:         remotePath,
+			ChunkIndex:  i,
+			TotalChunks: totalChunks,
+			TotalSize:   totalSize,
+			ChunkSize:   len(chunkData),
+		})
+		if err != nil {
+			c.mu.Lock()
+			delete(c.pending, chunkID)
+			c.mu.Unlock()
+			c.saveUploadProgress(transferID, i) // 保存进度
+			return fmt.Errorf("chunk %d failed: %v", i+1, err)
+		}
+
+		// 等待分片确认
+		select {
+		case result := <-chunkResultCh:
+			c.mu.Lock()
+			delete(c.pending, chunkID)
+			c.mu.Unlock()
+			if result.Error != "" {
+				c.saveUploadProgress(transferID, i)
+				return fmt.Errorf("chunk %d error: %s", i+1, result.Error)
+			}
+		case <-time.After(60 * time.Second):
+			c.mu.Lock()
+			delete(c.pending, chunkID)
+			c.mu.Unlock()
+			c.saveUploadProgress(transferID, i)
+			return fmt.Errorf("chunk %d timeout", i+1)
+		}
+
+		// 显示进度
+		progress := float64(i+1) / float64(totalChunks) * 100
+		fmt.Printf("\r  Progress: %d/%d chunks (%.1f%%)  ", i+1, totalChunks, progress)
+	}
+	fmt.Println()
+
+	// 清理进度文件
+	c.clearUploadProgress(transferID)
+	return nil
+}
+
+// getUploadProgress 获取上传进度（断点续传）
+func (c *Client) getUploadProgress(transferID string) int {
+	progressFile := filepath.Join(c.localCwd, ".upload_progress_"+transferID)
+	data, err := os.ReadFile(progressFile)
+	if err != nil {
+		return 0
+	}
+	var progress int
+	fmt.Sscanf(string(data), "%d", &progress)
+	return progress
+}
+
+// saveUploadProgress 保存上传进度
+func (c *Client) saveUploadProgress(transferID string, chunkIndex int) {
+	progressFile := filepath.Join(c.localCwd, ".upload_progress_"+transferID)
+	os.WriteFile(progressFile, []byte(fmt.Sprintf("%d", chunkIndex)), 0644)
+}
+
+// clearUploadProgress 清理进度文件
+func (c *Client) clearUploadProgress(transferID string) {
+	progressFile := filepath.Join(c.localCwd, ".upload_progress_"+transferID)
+	os.Remove(progressFile)
 }
 
 // Download 从远程下载文件
@@ -242,7 +376,7 @@ func (c *Client) Download(remotePath, localPath string) error {
 		c.mu.Unlock()
 	}()
 
-	c.conn.WriteJSON(Message{Type: "file_download", TransferID: transferID})
+	c.writeJSON(Message{Type: "file_download", TransferID: transferID})
 
 	select {
 	case msg := <-resultCh:
@@ -351,7 +485,7 @@ func main() {
 			defer ticker.Stop()
 			for range ticker.C {
 				if client.conn != nil {
-					client.conn.WriteJSON(Message{Type: "ping"})
+					client.writeJSON(Message{Type: "ping"})
 				}
 			}
 		}()
@@ -384,7 +518,7 @@ func main() {
 			defer ticker.Stop()
 			for range ticker.C {
 				if client.conn != nil {
-					client.conn.WriteJSON(Message{Type: "ping"})
+					client.writeJSON(Message{Type: "ping"})
 				}
 			}
 		}()
@@ -431,7 +565,7 @@ func main() {
 		defer ticker.Stop()
 		for range ticker.C {
 			if client.conn != nil {
-				client.conn.WriteJSON(Message{Type: "ping"})
+				client.writeJSON(Message{Type: "ping"})
 			}
 		}
 	}()

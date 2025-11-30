@@ -62,6 +62,12 @@ type Message struct {
 	Agents     []string               `json:"agents,omitempty"`
 	Error      string                 `json:"error,omitempty"`
 
+	// 分片传输字段
+	ChunkIndex  int   `json:"chunk_index,omitempty"`  // 当前分片索引 (0-based)
+	TotalChunks int   `json:"total_chunks,omitempty"` // 总分片数
+	TotalSize   int64 `json:"total_size,omitempty"`   // 文件总大小
+	ChunkSize   int   `json:"chunk_size,omitempty"`   // 分片大小
+
 	// Agent 扩展信息
 	Hostname string   `json:"hostname,omitempty"`
 	OS       string   `json:"os,omitempty"`
