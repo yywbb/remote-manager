@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Remote Manager</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lucide-static@latest/font/lucide.min.css">
+    <style>
+        .status-online { color: #22c55e; }
+        .status-offline { color: #ef4444; }
+        .tab-active { border-bottom: 2px solid #3b82f6; color: #3b82f6; }
+        .terminal { font-family: 'Consolas', 'Monaco', monospace; }
+        .fade-in { animation: fadeIn 0.3s ease-in; }
+        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen">
+    <!-- Header -->
+    <header class="bg-gray-800 border-b border-gray-700 px-6 py-4">
+        <div class="flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <svg class="w-8 h-8 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/>
+                </svg>
+                <h1 class="text-xl font-bold">Remote Manager</h1>
+            </div>
+            <div class="flex items-center space-x-4">
+                <span id="connectionStatus" class="flex items-center text-sm">
+                    <span class="w-2 h-2 bg-red-500 rounded-full mr-2"></span>
+                    <span>未连接</span>
+                </span>
+                <span id="serverTime" class="text-sm text-gray-400"></span>
+            </div>
+        </div>
+    </header>
+
+    <!-- Navigation Tabs -->
+    <nav class="bg-gray-800 border-b border-gray-700 px-6">
+        <div class="flex space-x-6">
+            <button onclick="showTab('dashboard')" class="tab-btn py-3 px-1 text-sm font-medium tab-active" data-tab="dashboard">
+                仪表盘
+            </button>
+            <button onclick="showTab('terminal')" class="tab-btn py-3 px-1 text-sm font-medium text-gray-400 hover:text-gray-200" data-tab="terminal">
+                命令执行
+            </button>
+            <button onclick="showTab('history')" class="tab-btn py-3 px-1 text-sm font-medium text-gray-400 hover:text-gray-200" data-tab="history">
+                历史记录
+            </button>
+            <button onclick="showTab('metrics')" class="tab-btn py-3 px-1 text-sm font-medium text-gray-400 hover:text-gray-200" data-tab="metrics">
+                监控指标
+            </button>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="p-6">
+        <!-- Dashboard Tab -->
+        <div id="tab-dashboard" class="tab-content fade-in">
+            <!-- Stats Cards -->
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+                <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
+                    <div class="text-gray-400 text-sm">在线 Agent</div>
+                    <div class="text-3xl font-bold text-green-500" id="statOnlineAgents">0</div>
+                </div>
+                <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
+                    <div class="text-gray-400 text-sm">总命令数</div>
+                    <div class="text-3xl font-bold text-blue-500" id="statTotalCommands">0</div>
+                </div>
+                <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
+                    <div class="text-gray-400 text-sm">成功率</div>
+                    <div class="text-3xl font-bold text-yellow-500" id="statSuccessRate">0%</div>
+                </div>
+                <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
+                    <div class="text-gray-400 text-sm">运行时间</div>
+                    <div class="text-3xl font-bold text-purple-500" id="statUptime">0s</div>
+                </div>
+            </div>
+
+            <!-- Agents List -->
+            <div class="bg-gray-800 rounded-lg border border-gray-700">
+                <div class="px-4 py-3 border-b border-gray-700 flex justify-between items-center">
+                    <h2 class="font-semibold">Agent 列表</h2>
+                    <button onclick="refreshAgents()" class="text-sm text-blue-400 hover:text-blue-300">刷新</button>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full">
+                        <thead class="bg-gray-750">
+                            <tr class="text-left text-gray-400 text-sm">
+                                <th class="px-4 py-3">状态</th>
+                                <th class="px-4 py-3">ID</th>
+                                <th class="px-4 py-3">主机名</th>
+                                <th class="px-4 py-3">分组</th>
+                                <th class="px-4 py-3">标签</th>
+                                <th class="px-4 py-3">最后活跃</th>
+                                <th class="px-4 py-3">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="agentsList" class="divide-y divide-gray-700">
+                            <tr><td colspan="7" class="px-4 py-8 text-center text-gray-500">加载中...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Terminal Tab -->
+        <div id="tab-terminal" class="tab-content hidden fade-in">
+            <div class="grid grid-cols-1 lg:grid-cols-4 gap-4">
+                <!-- Target Selection -->
+                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                    <h3 class="font-semibold mb-3">目标选择</h3>
+                    <div class="space-y-2" id="targetList">
+                        <div class="text-gray-500 text-sm">加载中...</div>
+                    </div>
+                    <div class="mt-4 pt-4 border-t border-gray-700">
+                        <label class="flex items-center text-sm">
+                            <input type="checkbox" id="batchMode" class="mr-2 rounded">
+                            批量执行模式
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Command Input & Output -->
+                <div class="lg:col-span-3 space-y-4">
+                    <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                        <div class="flex space-x-2">
+                            <input type="text" id="commandInput" placeholder="输入命令..." 
+                                class="flex-1 bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+                                onkeypress="if(event.key==='Enter')executeCommand()">
+                            <button onclick="executeCommand()" 
+                                class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm font-medium">
+                                执行
+                            </button>
+                        </div>
+                    </div>
+                    <div class="bg-gray-800 rounded-lg border border-gray-700">
+                        <div class="px-4 py-2 border-b border-gray-700 flex justify-between items-center">
+                            <span class="text-sm font-medium">输出</span>
+                            <button onclick="clearOutput()" class="text-xs text-gray-400 hover:text-gray-300">清空</button>
+                        </div>
+                        <div id="commandOutput" class="terminal p-4 h-96 overflow-y-auto text-sm bg-gray-900">
+                            <div class="text-gray-500">等待执行命令...</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- History Tab -->
+        <div id="tab-history" class="tab-content hidden fade-in">
+            <div class="bg-gray-800 rounded-lg border border-gray-700">
+                <div class="px-4 py-3 border-b border-gray-700 flex justify-between items-center">
+                    <h2 class="font-semibold">命令历史</h2>
+                    <div class="flex space-x-2">
+                        <input type="text" id="historySearch" placeholder="搜索..." 
+                            class="bg-gray-700 border border-gray-600 rounded px-3 py-1 text-sm w-48">
+                        <button onclick="refreshHistory()" class="text-sm text-blue-400 hover:text-blue-300">刷新</button>
+                    </div>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full">
+                        <thead>
+                            <tr class="text-left text-gray-400 text-sm bg-gray-750">
+                                <th class="px-4 py-3">时间</th>
+                                <th class="px-4 py-3">Agent</th>
+                                <th class="px-4 py-3">命令</th>
+                                <th class="px-4 py-3">状态</th>
+                                <th class="px-4 py-3">耗时</th>
+                                <th class="px-4 py-3">操作</th>
+                            </tr>
+                        </thead>
+                        <tbody id="historyList" class="divide-y divide-gray-700">
+                            <tr><td colspan="6" class="px-4 py-8 text-center text-gray-500">加载中...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <!-- Metrics Tab -->
+        <div id="tab-metrics" class="tab-content hidden fade-in">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                    <h3 class="font-semibold mb-4">连接统计</h3>
+                    <div class="space-y-3 text-sm">
+                        <div class="flex justify-between"><span class="text-gray-400">Agent 总连接</span><span id="metricAgentConn">0</span></div>
+                        <div class="flex justify-between"><span class="text-gray-400">Client 总连接</span><span id="metricClientConn">0</span></div>
+                        <div class="flex justify-between"><span class="text-gray-400">认证失败</span><span id="metricAuthFail">0</span></div>
+                    </div>
+                </div>
+                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                    <h3 class="font-semibold mb-4">命令统计</h3>
+                    <div class="space-y-3 text-sm">
+                        <div class="flex justify-between"><span class="text-gray-400">成功</span><span class="text-green-500" id="metricCmdSuccess">0</span></div>
+                        <div class="flex justify-between"><span class="text-gray-400">失败</span><span class="text-red-500" id="metricCmdFailed">0</span></div>
+                        <div class="flex justify-between"><span class="text-gray-400">平均延迟</span><span id="metricCmdLatency">0ms</span></div>
+                    </div>
+                </div>
+                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4 md:col-span-2">
+                    <h3 class="font-semibold mb-4">原始指标</h3>
+                    <pre id="rawMetrics" class="terminal text-xs bg-gray-900 p-3 rounded overflow-x-auto max-h-64">加载中...</pre>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Modal for viewing command details -->
+    <div id="detailModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
+        <div class="bg-gray-800 rounded-lg border border-gray-700 w-full max-w-2xl mx-4 max-h-[80vh] overflow-hidden">
+            <div class="px-4 py-3 border-b border-gray-700 flex justify-between items-center">
+                <h3 class="font-semibold">命令详情</h3>
+                <button onclick="closeModal()" class="text-gray-400 hover:text-white">&times;</button>
+            </div>
+            <div id="modalContent" class="p-4 overflow-y-auto max-h-[60vh]"></div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>

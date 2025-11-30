@@ -641,6 +641,39 @@ func main() {
 	http.HandleFunc("/ws/client", server.handleClient)
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("OK")) })
 	http.HandleFunc("/metrics", server.metrics.Handler())
+
+	// API 路由
+	http.HandleFunc("/api/agents", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		agentList := server.agentMgr.List()
+		details := make([]map[string]interface{}, 0, len(agentList))
+		for _, a := range agentList {
+			server.mu.RLock()
+			_, online := server.agents[a.ID]
+			server.mu.RUnlock()
+			status := a.Status
+			if online {
+				status = "online"
+			}
+			details = append(details, map[string]interface{}{
+				"id": a.ID, "name": a.Name, "group": a.Group, "tags": a.Tags,
+				"hostname": a.Hostname, "os": a.OS, "status": status,
+				"connected_at": a.ConnectedAt, "last_seen_at": a.LastSeenAt,
+			})
+		}
+		json.NewEncoder(w).Encode(map[string]interface{}{"agents": details})
+	})
+
+	http.HandleFunc("/api/history", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		limit := 50
+		if l := r.URL.Query().Get("limit"); l != "" {
+			fmt.Sscanf(l, "%d", &limit)
+		}
+		cmds := server.history.GetCommands(limit)
+		json.NewEncoder(w).Encode(map[string]interface{}{"history": cmds})
+	})
+
 	// 文件下载服务
 	http.HandleFunc("/download/", func(w http.ResponseWriter, r *http.Request) {
 		filename := r.URL.Path[len("/download/"):]
@@ -651,21 +684,39 @@ func main() {
 		filepath := "downloads/" + filename
 		http.ServeFile(w, r, filepath)
 	})
-	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		server.mu.RLock()
-		agents := make([]string, 0)
-		for id := range server.agents {
-			agents = append(agents, id)
-		}
-		server.mu.RUnlock()
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, "<html><head><title>Relay Server</title></head><body>")
-		fmt.Fprintf(w, "<h1>Relay Server</h1><p>Online Agents: %d</p><ul>", len(agents))
-		for _, id := range agents {
-			fmt.Fprintf(w, "<li>%s</li>", id)
-		}
-		fmt.Fprintf(w, "</ul></body></html>")
-	})
+
+	// Web UI 静态文件
+	webDir := "web"
+	if _, err := os.Stat(webDir); err == nil {
+		fs := http.FileServer(http.Dir(webDir))
+		http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			// 对于 SPA，所有非文件请求都返回 index.html
+			path := r.URL.Path
+			if path == "/" || !strings.Contains(path, ".") {
+				http.ServeFile(w, r, webDir+"/index.html")
+				return
+			}
+			fs.ServeHTTP(w, r)
+		})
+		log.Info("Web UI enabled", map[string]interface{}{"dir": webDir})
+	} else {
+		// 没有 web 目录时显示简单状态页
+		http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			server.mu.RLock()
+			agents := make([]string, 0)
+			for id := range server.agents {
+				agents = append(agents, id)
+			}
+			server.mu.RUnlock()
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprintf(w, "<html><head><title>Relay Server</title></head><body>")
+			fmt.Fprintf(w, "<h1>Relay Server</h1><p>Online Agents: %d</p><ul>", len(agents))
+			for _, id := range agents {
+				fmt.Fprintf(w, "<li>%s</li>", id)
+			}
+			fmt.Fprintf(w, "</ul></body></html>")
+		})
+	}
 
 	addr := fmt.Sprintf(":%d", *port)
 	log.Info("Relay Server starting", map[string]interface{}{"port": *port, "api_key": *apiKey})
