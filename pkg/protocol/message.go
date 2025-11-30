@@ -12,8 +12,21 @@ const (
 	TypeResult = "result"
 
 	// Agent 管理
-	TypeListAgents = "list_agents"
-	TypeAgents     = "agents"
+	TypeListAgents   = "list_agents"
+	TypeAgents       = "agents"
+	TypeAgentInfo    = "agent_info"
+	TypeAgentsDetail = "agents_detail"
+	TypeSetGroup     = "set_group"
+	TypeAddTag       = "add_tag"
+	TypeRemoveTag    = "remove_tag"
+
+	// 批量命令
+	TypeBatchExec   = "batch_exec"
+	TypeBatchResult = "batch_result"
+
+	// 历史记录
+	TypeGetHistory = "get_history"
+	TypeHistory    = "history"
 
 	// 文件传输
 	TypeFileUpload   = "file_upload"
@@ -48,6 +61,22 @@ type Message struct {
 	KeyName    string                 `json:"key_name,omitempty"`
 	Agents     []string               `json:"agents,omitempty"`
 	Error      string                 `json:"error,omitempty"`
+
+	// Agent 扩展信息
+	Hostname string   `json:"hostname,omitempty"`
+	OS       string   `json:"os,omitempty"`
+	Arch     string   `json:"arch,omitempty"`
+	Version  string   `json:"version,omitempty"`
+	Group    string   `json:"group,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
+
+	// 批量命令
+	TargetIDs []string               `json:"target_ids,omitempty"`
+	Results   map[string]interface{} `json:"results,omitempty"`
+
+	// 历史记录
+	Limit   int           `json:"limit,omitempty"`
+	History []interface{} `json:"history,omitempty"`
 }
 
 // TrustedKey 受信任的客户端公钥

@@ -17,8 +17,10 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"remote-manager/pkg/agent"
 	"remote-manager/pkg/config"
 	"remote-manager/pkg/crypto"
+	"remote-manager/pkg/history"
 	"remote-manager/pkg/logger"
 	"remote-manager/pkg/metrics"
 	"remote-manager/pkg/protocol"
@@ -41,6 +43,8 @@ type RelayServer struct {
 	upgrader    websocket.Upgrader
 	log         *logger.Logger        // 结构化日志
 	metrics     *metrics.RelayMetrics // 监控指标
+	agentMgr    *agent.Manager        // Agent 管理器
+	history     *history.Store        // 历史记录
 }
 
 // NewRelayServer 创建中转服务器
@@ -55,6 +59,8 @@ func NewRelayServer(apiKey, keysFile string, log *logger.Logger) *RelayServer {
 		upgrader: websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }},
 		log:      log,
 		metrics:  metrics.NewRelayMetrics(),
+		agentMgr: agent.NewManager("agents.json"),
+		history:  history.NewStore(nil),
 	}
 	s.loadTrustedKeys()
 	return s
@@ -160,10 +166,21 @@ func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
 	s.agents[agentID] = conn
 	s.mu.Unlock()
 
+	// 注册 Agent 信息
+	s.agentMgr.Register(&agent.Info{
+		ID:       agentID,
+		Hostname: auth.Hostname,
+		OS:       auth.OS,
+		Arch:     auth.Arch,
+		Version:  auth.Version,
+		Group:    auth.Group,
+		Tags:     auth.Tags,
+	})
+
 	s.metrics.TotalAgentConn.Inc()
 	s.metrics.AgentsOnline.Inc()
 	conn.WriteJSON(Message{Type: "connected", AgentID: agentID})
-	s.log.Info("Agent connected", map[string]interface{}{"agent_id": agentID})
+	s.log.Info("Agent connected", map[string]interface{}{"agent_id": agentID, "hostname": auth.Hostname})
 
 	// 设置读取超时和 Pong 处理
 	conn.SetReadDeadline(time.Now().Add(120 * time.Second))
@@ -176,6 +193,7 @@ func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		delete(s.agents, agentID)
 		s.mu.Unlock()
+		s.agentMgr.SetOffline(agentID)
 		s.metrics.AgentsOnline.Dec()
 		s.log.Info("Agent disconnected", map[string]interface{}{"agent_id": agentID})
 	}()
@@ -262,6 +280,8 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 		switch msg.Type {
 		case "exec":
 			go s.handleExec(conn, &msg)
+		case "batch_exec":
+			go s.handleBatchExec(conn, &msg)
 		case "list_agents":
 			s.mu.RLock()
 			agents := make([]string, 0, len(s.agents))
@@ -270,6 +290,47 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 			}
 			s.mu.RUnlock()
 			conn.WriteJSON(Message{Type: "agents", Agents: agents})
+		case "agents_detail":
+			agentList := s.agentMgr.List()
+			details := make([]map[string]interface{}, 0, len(agentList))
+			for _, a := range agentList {
+				s.mu.RLock()
+				_, online := s.agents[a.ID]
+				s.mu.RUnlock()
+				if online {
+					a.Status = "online"
+				}
+				details = append(details, map[string]interface{}{
+					"id": a.ID, "name": a.Name, "group": a.Group, "tags": a.Tags,
+					"hostname": a.Hostname, "os": a.OS, "status": a.Status,
+					"connected_at": a.ConnectedAt, "last_seen_at": a.LastSeenAt,
+				})
+			}
+			conn.WriteJSON(Message{Type: "agents_detail", Results: map[string]interface{}{"agents": details}})
+		case "set_group":
+			s.agentMgr.SetGroup(msg.TargetID, msg.Group)
+			conn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Result: map[string]interface{}{"success": true}})
+		case "add_tag":
+			if len(msg.Tags) > 0 {
+				s.agentMgr.AddTag(msg.TargetID, msg.Tags[0])
+			}
+			conn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Result: map[string]interface{}{"success": true}})
+		case "remove_tag":
+			if len(msg.Tags) > 0 {
+				s.agentMgr.RemoveTag(msg.TargetID, msg.Tags[0])
+			}
+			conn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Result: map[string]interface{}{"success": true}})
+		case "get_history":
+			limit := msg.Limit
+			if limit <= 0 {
+				limit = 50
+			}
+			cmds := s.history.GetCommands(limit)
+			historyData := make([]interface{}, len(cmds))
+			for i, cmd := range cmds {
+				historyData[i] = cmd
+			}
+			conn.WriteJSON(Message{Type: "history", History: historyData})
 		case "file_upload":
 			s.mu.Lock()
 			s.files[msg.TransferID] = &msg
@@ -343,14 +404,52 @@ func (s *RelayServer) handleExec(clientConn *websocket.Conn, msg *Message) {
 	case result := <-resultCh:
 		latency := float64(time.Since(startTime).Milliseconds())
 		s.metrics.CommandLatency.Observe(latency)
-		if result.Error != "" {
+		success := result.Error == ""
+		if !success {
 			s.metrics.CommandsFailed.Inc()
 		} else {
 			s.metrics.CommandsSuccess.Inc()
 		}
+		// 记录命令历史
+		record := &history.CommandRecord{
+			ID:        msg.CmdID,
+			AgentID:   targetID,
+			Command:   msg.Cmd,
+			Cwd:       msg.Cwd,
+			StartTime: startTime,
+			EndTime:   time.Now(),
+			Duration:  time.Since(startTime).Milliseconds(),
+			Success:   success,
+		}
+		if result.Result != nil {
+			if rc, ok := result.Result["returncode"].(float64); ok {
+				record.ReturnCode = int(rc)
+			}
+			if stdout, ok := result.Result["stdout"].(string); ok {
+				record.Stdout = stdout
+			}
+			if stderr, ok := result.Result["stderr"].(string); ok {
+				record.Stderr = stderr
+			}
+		}
+		if result.Error != "" {
+			record.Error = result.Error
+		}
+		s.history.AddCommand(record)
 		clientConn.WriteJSON(result)
 	case <-time.After(time.Duration(timeout+5) * time.Second):
 		s.metrics.CommandsFailed.Inc()
+		// 记录超时命令
+		s.history.AddCommand(&history.CommandRecord{
+			ID:        msg.CmdID,
+			AgentID:   targetID,
+			Command:   msg.Cmd,
+			StartTime: startTime,
+			EndTime:   time.Now(),
+			Duration:  time.Since(startTime).Milliseconds(),
+			Success:   false,
+			Error:     "Timeout",
+		})
 		clientConn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Error: "Timeout"})
 	}
 }
@@ -410,6 +509,74 @@ func (s *RelayServer) handleFileToAgent(clientConn *websocket.Conn, msg *Message
 	case <-time.After(120 * time.Second):
 		clientConn.WriteJSON(Message{Type: "file_result", TransferID: msg.TransferID, Error: "Timeout"})
 	}
+}
+
+// handleBatchExec 批量执行命令
+func (s *RelayServer) handleBatchExec(clientConn *websocket.Conn, msg *Message) {
+	targetIDs := msg.TargetIDs
+	if len(targetIDs) == 0 {
+		clientConn.WriteJSON(Message{Type: "batch_result", CmdID: msg.CmdID, Error: "No targets specified"})
+		return
+	}
+
+	results := make(map[string]interface{})
+	var resultsMu sync.Mutex
+	var wg sync.WaitGroup
+
+	for _, targetID := range targetIDs {
+		wg.Add(1)
+		go func(tid string) {
+			defer wg.Done()
+
+			s.mu.RLock()
+			agentConn, ok := s.agents[tid]
+			s.mu.RUnlock()
+
+			if !ok {
+				resultsMu.Lock()
+				results[tid] = map[string]interface{}{"error": "Agent not connected"}
+				resultsMu.Unlock()
+				return
+			}
+
+			cmdID := msg.CmdID + "-" + tid
+			resultCh := make(chan *Message, 1)
+			s.mu.Lock()
+			s.pending[cmdID] = resultCh
+			s.mu.Unlock()
+			defer func() {
+				s.mu.Lock()
+				delete(s.pending, cmdID)
+				s.mu.Unlock()
+			}()
+
+			err := agentConn.WriteJSON(Message{Type: "exec", CmdID: cmdID, Cmd: msg.Cmd, Cwd: msg.Cwd, Timeout: msg.Timeout})
+			if err != nil {
+				resultsMu.Lock()
+				results[tid] = map[string]interface{}{"error": "Send failed"}
+				resultsMu.Unlock()
+				return
+			}
+
+			timeout := msg.Timeout
+			if timeout <= 0 {
+				timeout = 60
+			}
+			select {
+			case result := <-resultCh:
+				resultsMu.Lock()
+				results[tid] = result.Result
+				resultsMu.Unlock()
+			case <-time.After(time.Duration(timeout+5) * time.Second):
+				resultsMu.Lock()
+				results[tid] = map[string]interface{}{"error": "Timeout"}
+				resultsMu.Unlock()
+			}
+		}(targetID)
+	}
+
+	wg.Wait()
+	clientConn.WriteJSON(Message{Type: "batch_result", CmdID: msg.CmdID, Results: results})
 }
 
 // 使用公共配置

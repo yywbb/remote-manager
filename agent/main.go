@@ -68,10 +68,10 @@ type RuntimeConfig struct {
 
 // Agent WebSocket 代理
 type Agent struct {
-	config  *RuntimeConfig
-	conn    *websocket.Conn
-	connMu  sync.Mutex
-	cwd     string
+	config *RuntimeConfig
+	conn   *websocket.Conn
+	connMu sync.Mutex
+	cwd    string
 }
 
 // NewAgent 创建代理实例
@@ -403,10 +403,15 @@ func (a *Agent) connect() error {
 	}
 	a.conn = conn
 
-	authMap := map[string]string{
+	hostname, _ := os.Hostname()
+	authMap := map[string]interface{}{
 		"agent_id":   a.config.AgentID,
 		"api_key":    a.config.APIKey,
 		"client_key": a.config.ClientKey,
+		"hostname":   hostname,
+		"os":         "windows",
+		"arch":       "amd64",
+		"version":    "1.1.0",
 	}
 	if err := conn.WriteJSON(authMap); err != nil {
 		conn.Close()
@@ -551,7 +556,7 @@ func main() {
 		idFile = ".agent_id"
 	}
 	idFile = filepath.Join(config.GetExeDir(), idFile)
-	
+
 	if *agentID == "" {
 		*agentID = cfg.AgentID
 	}
