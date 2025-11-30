@@ -96,6 +96,7 @@ cd relay
 | `-tls` | 启用 TLS/HTTPS | false |
 | `-tls-cert` | TLS 证书文件 | - |
 | `-tls-key` | TLS 私钥文件 | - |
+| `-auth` | 启用 Web UI 认证 | false |
 
 ### Agent
 
@@ -129,7 +130,7 @@ cd relay
 }
 ```
 
-### Relay config.json 示例（含 TLS）
+### Relay config.json 示例（含 TLS 和认证）
 
 ```json
 {
@@ -140,6 +141,11 @@ cd relay
     "enabled": true,
     "cert_file": "server.crt",
     "key_file": "server.key"
+  },
+  "auth": {
+    "enabled": true,
+    "users_file": "users.json",
+    "session_ttl_hours": 24
   }
 }
 ```
@@ -188,6 +194,30 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 ./remote-cli.exe -server https://relay-server:8850
 ```
 
+## 用户认证
+
+### 启用认证
+
+```bash
+# 命令行方式
+./relay-server.exe -auth
+
+# 配置文件方式
+# 在 config.json 中设置 auth.enabled = true
+```
+
+### 默认账号
+
+首次启用认证时会自动创建管理员账号：
+- **用户名**: admin
+- **密码**: admin123
+
+**请在首次登录后修改默认密码！**
+
+### 用户数据
+
+用户信息存储在 `users.json` 文件中，密码使用 SHA256 哈希存储。
+
 ## Web 管理界面
 
 访问 Relay 服务器地址即可使用 Web UI：
@@ -197,10 +227,15 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 - **历史记录** - 命令历史查看、搜索
 - **监控指标** - 连接统计、命令统计
 
+启用认证后需要登录才能访问 Web UI。
+
 ## API 端点
 
 | 路径 | 方法 | 说明 |
 |------|------|------|
+| `/api/login` | POST | 用户登录 |
+| `/api/logout` | POST | 用户登出 |
+| `/api/me` | GET | 获取当前用户 |
 | `/api/agents` | GET | 获取 Agent 列表 |
 | `/api/history` | GET | 获取命令历史 |
 | `/metrics` | GET | Prometheus 指标 |

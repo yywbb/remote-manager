@@ -3,6 +3,93 @@ const API_BASE = '';
 let ws = null;
 let selectedTargets = new Set();
 let agents = [];
+let authEnabled = false;
+let currentUser = null;
+
+// Authentication
+async function checkAuth() {
+    try {
+        const res = await fetch(API_BASE + '/api/me');
+        if (res.status === 401) {
+            showLogin();
+            return false;
+        }
+        const data = await res.json();
+        authEnabled = data.auth_enabled;
+        if (authEnabled && data.username) {
+            currentUser = data.username;
+            hideLogin();
+            document.getElementById('userInfo').classList.remove('hidden');
+            document.getElementById('currentUser').textContent = data.username;
+            return true;
+        } else if (!authEnabled) {
+            hideLogin();
+            return true;
+        }
+        showLogin();
+        return false;
+    } catch (e) {
+        // 网络错误，可能服务器未启动
+        hideLogin();
+        return true;
+    }
+}
+
+function showLogin() {
+    document.getElementById('loginPage').classList.remove('hidden');
+    document.getElementById('loginPage').classList.add('flex');
+    document.getElementById('mainContent').classList.add('hidden');
+    document.querySelector('nav').classList.add('hidden');
+}
+
+function hideLogin() {
+    document.getElementById('loginPage').classList.add('hidden');
+    document.getElementById('loginPage').classList.remove('flex');
+    document.getElementById('mainContent').classList.remove('hidden');
+    document.querySelector('nav').classList.remove('hidden');
+}
+
+async function login(event) {
+    event.preventDefault();
+    const username = document.getElementById('loginUsername').value;
+    const password = document.getElementById('loginPassword').value;
+    const errorEl = document.getElementById('loginError');
+    
+    try {
+        const res = await fetch(API_BASE + '/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password })
+        });
+        
+        if (res.ok) {
+            const data = await res.json();
+            currentUser = data.username;
+            hideLogin();
+            document.getElementById('userInfo').classList.remove('hidden');
+            document.getElementById('currentUser').textContent = data.username;
+            connectWS();
+            refreshAgents();
+            errorEl.classList.add('hidden');
+        } else {
+            errorEl.textContent = '用户名或密码错误';
+            errorEl.classList.remove('hidden');
+        }
+    } catch (e) {
+        errorEl.textContent = '登录失败，请重试';
+        errorEl.classList.remove('hidden');
+    }
+}
+
+async function logout() {
+    try {
+        await fetch(API_BASE + '/api/logout', { method: 'POST' });
+    } catch (e) {}
+    currentUser = null;
+    document.getElementById('userInfo').classList.add('hidden');
+    if (ws) ws.close();
+    showLogin();
+}
 
 // Tab switching
 function showTab(tabName) {
@@ -440,9 +527,14 @@ function updateServerTime() {
 }
 
 // Initialize
-document.addEventListener('DOMContentLoaded', () => {
-    connectWS();
-    refreshMetrics();
+document.addEventListener('DOMContentLoaded', async () => {
+    // 先检查认证状态
+    const authed = await checkAuth();
+    if (authed) {
+        connectWS();
+        refreshMetrics();
+    }
+    
     setInterval(updateServerTime, 1000);
     setInterval(refreshMetrics, 30000);
     

@@ -18,6 +18,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"remote-manager/pkg/agent"
+	"remote-manager/pkg/auth"
 	"remote-manager/pkg/config"
 	"remote-manager/pkg/crypto"
 	"remote-manager/pkg/history"
@@ -45,6 +46,7 @@ type RelayServer struct {
 	metrics     *metrics.RelayMetrics // 监控指标
 	agentMgr    *agent.Manager        // Agent 管理器
 	history     *history.Store        // 历史记录
+	auth        *auth.Manager         // 认证管理器
 }
 
 // NewRelayServer 创建中转服务器
@@ -592,6 +594,7 @@ func main() {
 	tlsEnabled := flag.Bool("tls", false, "Enable TLS/HTTPS")
 	tlsCert := flag.String("tls-cert", "", "TLS certificate file")
 	tlsKey := flag.String("tls-key", "", "TLS private key file")
+	authEnabled := flag.Bool("auth", false, "Enable Web UI authentication")
 	flag.Parse()
 
 	cfg, err := config.LoadRelayConfig(*configFile)
@@ -640,13 +643,30 @@ func main() {
 
 	server := NewRelayServer(*apiKey, *keysFile, log)
 
+	// 初始化认证
+	useAuth := *authEnabled || cfg.Auth.Enabled
+	authMgr := auth.NewManager(&auth.Config{
+		Enabled:    useAuth,
+		UsersFile:  cfg.Auth.UsersFile,
+		SessionTTL: cfg.Auth.SessionTTL,
+	})
+	server.auth = authMgr
+	if useAuth {
+		log.Info("Authentication enabled", map[string]interface{}{"users_file": cfg.Auth.UsersFile})
+	}
+
 	http.HandleFunc("/ws/agent", server.handleAgent)
 	http.HandleFunc("/ws/client", server.handleClient)
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("OK")) })
 	http.HandleFunc("/metrics", server.metrics.Handler())
 
-	// API 路由
-	http.HandleFunc("/api/agents", func(w http.ResponseWriter, r *http.Request) {
+	// 认证路由
+	http.HandleFunc("/api/login", authMgr.LoginHandler)
+	http.HandleFunc("/api/logout", authMgr.LogoutHandler)
+	http.HandleFunc("/api/me", authMgr.Middleware(authMgr.MeHandler))
+
+	// API 路由（需要认证）
+	http.HandleFunc("/api/agents", authMgr.Middleware(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		agentList := server.agentMgr.List()
 		details := make([]map[string]interface{}, 0, len(agentList))
@@ -665,9 +685,9 @@ func main() {
 			})
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{"agents": details})
-	})
+	}))
 
-	http.HandleFunc("/api/history", func(w http.ResponseWriter, r *http.Request) {
+	http.HandleFunc("/api/history", authMgr.Middleware(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		limit := 50
 		if l := r.URL.Query().Get("limit"); l != "" {
@@ -675,7 +695,7 @@ func main() {
 		}
 		cmds := server.history.GetCommands(limit)
 		json.NewEncoder(w).Encode(map[string]interface{}{"history": cmds})
-	})
+	}))
 
 	// 文件下载服务
 	http.HandleFunc("/download/", func(w http.ResponseWriter, r *http.Request) {

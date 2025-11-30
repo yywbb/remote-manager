@@ -20,6 +20,13 @@ type RelayConfig struct {
 		CertFile string `json:"cert_file"`
 		KeyFile  string `json:"key_file"`
 	} `json:"tls"`
+	Auth struct {
+		Enabled       bool   `json:"enabled"`
+		UsersFile     string `json:"users_file"`
+		SessionTTL    int    `json:"session_ttl_hours"`
+		AdminUser     string `json:"admin_user"`
+		AdminPassword string `json:"admin_password"`
+	} `json:"auth"`
 }
 
 // AgentConfig Agent 配置
