@@ -1,0 +1,15 @@
+[Unit]
+Description=Remote Relay Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/www/wwwroot/cli-agent
+ExecStart=/www/wwwroot/cli-agent/relay-server
+Restart=always
+RestartSec=5
+StandardOutput=append:/www/wwwroot/cli-agent/relay.log
+StandardError=append:/www/wwwroot/cli-agent/relay.log
+
+[Install]
+WantedBy=multi-user.target

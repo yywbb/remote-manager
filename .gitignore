@@ -1,0 +1,31 @@
+# 编译产物
+*.exe
+relay-server
+remote-agent
+remote-cli
+
+# 密钥文件
+.agent_key
+.cli_key
+.agent_id
+trusted_keys.json
+
+# Go 缓存
+go.sum
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# CLI 本地工作目录
+cli/workspace/
+cli/*.xml
+cli/*.tmp
+
+# Agent 本地文件
+agent/workspace/
+
+# 日志文件
+*.log
+relay/relay.log
