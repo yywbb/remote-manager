@@ -133,6 +133,16 @@ func applyRelayEnv(cfg *RelayConfig) {
 	if logFile := os.Getenv("RELAY_LOG_FILE"); logFile != "" {
 		cfg.LogFile = logFile
 	}
+	// TLS 环境变量
+	if tlsEnabled := os.Getenv("RELAY_TLS_ENABLED"); tlsEnabled == "true" || tlsEnabled == "1" {
+		cfg.TLS.Enabled = true
+	}
+	if certFile := os.Getenv("RELAY_TLS_CERT"); certFile != "" {
+		cfg.TLS.CertFile = certFile
+	}
+	if keyFile := os.Getenv("RELAY_TLS_KEY"); keyFile != "" {
+		cfg.TLS.KeyFile = keyFile
+	}
 }
 
 // applyAgentEnv 应用环境变量覆盖 Agent 配置
@@ -165,6 +175,15 @@ func applyCLIEnv(cfg *CLIConfig) {
 func validateRelayConfig(cfg *RelayConfig) error {
 	if cfg.Port <= 0 || cfg.Port > 65535 {
 		return fmt.Errorf("invalid port: %d (must be 1-65535)", cfg.Port)
+	}
+	// 验证 TLS 配置
+	if cfg.TLS.Enabled {
+		if cfg.TLS.CertFile == "" {
+			return fmt.Errorf("TLS enabled but cert_file not specified")
+		}
+		if cfg.TLS.KeyFile == "" {
+			return fmt.Errorf("TLS enabled but key_file not specified")
+		}
 	}
 	return nil
 }

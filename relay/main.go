@@ -589,6 +589,9 @@ func main() {
 	keysFile := flag.String("keys", "", "Trusted keys file")
 	logFile := flag.String("log", "", "Log file")
 	jsonLog := flag.Bool("json-log", false, "Use JSON log format")
+	tlsEnabled := flag.Bool("tls", false, "Enable TLS/HTTPS")
+	tlsCert := flag.String("tls-cert", "", "TLS certificate file")
+	tlsKey := flag.String("tls-key", "", "TLS private key file")
 	flag.Parse()
 
 	cfg, err := config.LoadRelayConfig(*configFile)
@@ -719,9 +722,35 @@ func main() {
 	}
 
 	addr := fmt.Sprintf(":%d", *port)
-	log.Info("Relay Server starting", map[string]interface{}{"port": *port, "api_key": *apiKey})
-	if err := http.ListenAndServe(addr, nil); err != nil {
-		log.Errorf("Server failed: %v", err)
-		os.Exit(1)
+
+	// 合并命令行参数和配置文件的 TLS 设置
+	useTLS := *tlsEnabled || cfg.TLS.Enabled
+	certFile := *tlsCert
+	keyFile := *tlsKey
+	if certFile == "" {
+		certFile = cfg.TLS.CertFile
+	}
+	if keyFile == "" {
+		keyFile = cfg.TLS.KeyFile
+	}
+
+	if useTLS {
+		if certFile == "" || keyFile == "" {
+			log.Errorf("TLS enabled but certificate or key file not specified")
+			os.Exit(1)
+		}
+		log.Info("Relay Server starting with TLS", map[string]interface{}{
+			"port": *port, "api_key": *apiKey, "cert": certFile,
+		})
+		if err := http.ListenAndServeTLS(addr, certFile, keyFile, nil); err != nil {
+			log.Errorf("Server failed: %v", err)
+			os.Exit(1)
+		}
+	} else {
+		log.Info("Relay Server starting", map[string]interface{}{"port": *port, "api_key": *apiKey})
+		if err := http.ListenAndServe(addr, nil); err != nil {
+			log.Errorf("Server failed: %v", err)
+			os.Exit(1)
+		}
 	}
 }

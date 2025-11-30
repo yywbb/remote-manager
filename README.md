@@ -93,6 +93,9 @@ cd relay
 | `-config` | 配置文件 | config.json |
 | `-log` | 日志文件 | - |
 | `-json-log` | JSON 日志格式 | false |
+| `-tls` | 启用 TLS/HTTPS | false |
+| `-tls-cert` | TLS 证书文件 | - |
+| `-tls-key` | TLS 私钥文件 | - |
 
 ### Agent
 
@@ -116,7 +119,7 @@ cd relay
 
 ## 配置文件
 
-### config.json 示例
+### Agent/CLI config.json 示例
 
 ```json
 {
@@ -126,15 +129,64 @@ cd relay
 }
 ```
 
+### Relay config.json 示例（含 TLS）
+
+```json
+{
+  "port": 8850,
+  "key": "your-api-key",
+  "keys_file": "trusted_keys.json",
+  "tls": {
+    "enabled": true,
+    "cert_file": "server.crt",
+    "key_file": "server.key"
+  }
+}
+```
+
 ## 环境变量
 
 | 变量 | 说明 |
 |------|------|
 | `RELAY_PORT` | Relay 端口 |
 | `RELAY_API_KEY` | Relay API Key |
+| `RELAY_TLS_ENABLED` | 启用 TLS (true/1) |
+| `RELAY_TLS_CERT` | TLS 证书文件路径 |
+| `RELAY_TLS_KEY` | TLS 私钥文件路径 |
 | `AGENT_SERVER` | Agent 服务器地址 |
 | `AGENT_API_KEY` | Agent API Key |
 | `CLI_SERVER` | CLI 服务器地址 |
+
+## TLS/HTTPS 配置
+
+### 生成自签名证书（测试用）
+
+```bash
+openssl req -x509 -newkey rsa:4096 -keyout server.key -out server.crt -days 365 -nodes
+```
+
+### 启动 HTTPS 服务
+
+```bash
+# 命令行方式
+./relay-server.exe -tls -tls-cert server.crt -tls-key server.key
+
+# 或通过配置文件
+./relay-server.exe -config config.json
+
+# 或通过环境变量
+RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./relay-server.exe
+```
+
+### Agent/CLI 连接 HTTPS
+
+```bash
+# Agent 使用 https:// 地址
+./remote-agent.exe -server https://relay-server:8850
+
+# CLI 使用 https:// 地址
+./remote-cli.exe -server https://relay-server:8850
+```
 
 ## Web 管理界面
 
