@@ -167,6 +167,72 @@ func (a *Agent) uploadToMinIO(msg *Message) map[string]interface{} {
 	}
 }
 
+// updateAgent 更新 Agent 自身
+func (a *Agent) updateAgent(msg *Message) map[string]interface{} {
+	objectKey := msg.MinioKey
+
+	// 初始化 MinIO 客户端
+	if err := a.initMinIO(); err != nil {
+		return map[string]interface{}{"error": err.Error(), "returncode": 1}
+	}
+
+	// 获取当前可执行文件路径
+	exePath, err := os.Executable()
+	if err != nil {
+		return map[string]interface{}{"error": fmt.Sprintf("Get executable path failed: %v", err), "returncode": 1}
+	}
+	exePath, _ = filepath.EvalSymlinks(exePath)
+
+	// 下载新版本到临时文件
+	newPath := exePath + ".new"
+	backupPath := exePath + ".bak"
+
+	ctx := context.Background()
+	fmt.Printf("  Downloading update: %s\n", objectKey)
+
+	err = a.minioClient.DownloadFile(ctx, objectKey, newPath, true)
+	if err != nil {
+		return map[string]interface{}{"error": fmt.Sprintf("Download update failed: %v", err), "returncode": 1}
+	}
+
+	// 设置可执行权限 (Linux/Mac)
+	os.Chmod(newPath, 0755)
+
+	// 备份当前版本
+	os.Remove(backupPath)
+	if err := os.Rename(exePath, backupPath); err != nil {
+		os.Remove(newPath)
+		return map[string]interface{}{"error": fmt.Sprintf("Backup current version failed: %v", err), "returncode": 1}
+	}
+
+	// 替换为新版本
+	if err := os.Rename(newPath, exePath); err != nil {
+		// 恢复备份
+		os.Rename(backupPath, exePath)
+		return map[string]interface{}{"error": fmt.Sprintf("Replace with new version failed: %v", err), "returncode": 1}
+	}
+
+	fmt.Println("  Update downloaded, restarting...")
+
+	// 启动新版本（使用相同参数）
+	cmd := exec.Command(exePath)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Start()
+
+	// 返回成功消息后退出当前进程
+	go func() {
+		time.Sleep(500 * time.Millisecond)
+		os.Exit(0)
+	}()
+
+	return map[string]interface{}{
+		"success":    true,
+		"stdout":     "Update successful, agent restarting...\n",
+		"returncode": 0,
+	}
+}
+
 // writeJSON 安全写入 JSON 消息
 func (a *Agent) writeJSON(msg interface{}) error {
 	a.connMu.Lock()
@@ -721,6 +787,19 @@ func (a *Agent) Run() {
 					fmt.Printf("[MinIO Upload] %s -> %s\n", m.Cmd, m.MinioKey)
 					os.Stdout.Sync()
 					result := a.uploadToMinIO(&m)
+					resp := Message{Type: "file_result", TransferID: m.TransferID, Result: result}
+					if errMsg, ok := result["error"].(string); ok && errMsg != "" {
+						resp.Error = errMsg
+					}
+					a.writeJSON(resp)
+					os.Stdout.Sync()
+				}(msg)
+			case "agent_update":
+				// Agent 自我更新
+				go func(m Message) {
+					fmt.Printf("[Agent Update] Downloading new version...\n")
+					os.Stdout.Sync()
+					result := a.updateAgent(&m)
 					resp := Message{Type: "file_result", TransferID: m.TransferID, Result: result}
 					if errMsg, ok := result["error"].(string); ok && errMsg != "" {
 						resp.Error = errMsg

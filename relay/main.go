@@ -375,6 +375,9 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 		case "minio_upload":
 			// MinIO 文件上传指令转发给 Agent
 			go s.handleMinIOTransfer(conn, &msg, "minio_upload")
+		case "agent_update":
+			// Agent 更新指令转发给 Agent
+			go s.handleMinIOTransfer(conn, &msg, "agent_update")
 		case "file_download":
 			s.mu.RLock()
 			file, ok := s.files[msg.TransferID]

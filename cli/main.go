@@ -376,6 +376,73 @@ func (c *Client) Download(remotePath, localPath string) error {
 	return nil
 }
 
+// UpdateAgent 更新远程 Agent
+func (c *Client) UpdateAgent(agentBinaryPath string) error {
+	// 检查文件是否存在
+	fileInfo, err := os.Stat(agentBinaryPath)
+	if err != nil {
+		return fmt.Errorf("agent binary not found: %v", err)
+	}
+
+	// 初始化 MinIO 客户端
+	if err := c.initMinIO(); err != nil {
+		return err
+	}
+
+	// 生成唯一的 Object Key
+	transferID, _ := crypto.GenerateTransferID()
+	objectKey := fmt.Sprintf("updates/%s/%s", transferID, filepath.Base(agentBinaryPath))
+
+	// 上传到 MinIO（带进度条）
+	ctx := context.Background()
+	fmt.Printf("Uploading agent binary: %s (%.2f MB)\n", filepath.Base(agentBinaryPath), float64(fileInfo.Size())/1024/1024)
+
+	err = c.minioClient.UploadFile(ctx, agentBinaryPath, objectKey, true)
+	if err != nil {
+		return fmt.Errorf("upload failed: %v", err)
+	}
+
+	// 通知 Agent 更新
+	resultCh := make(chan *Message, 1)
+	c.mu.Lock()
+	c.pending[transferID] = resultCh
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.pending, transferID)
+		c.mu.Unlock()
+	}()
+
+	fmt.Println("Sending update command to agent...")
+	err = c.writeJSON(Message{
+		Type:        "agent_update",
+		TransferID:  transferID,
+		TargetID:    c.targetID,
+		MinioBucket: c.minioCfg.Bucket,
+		MinioKey:    objectKey,
+	})
+	if err != nil {
+		return err
+	}
+
+	// 等待 Agent 响应
+	select {
+	case result := <-resultCh:
+		if result.Error != "" {
+			return fmt.Errorf(result.Error)
+		}
+		if result.Result != nil {
+			if stdout, ok := result.Result["stdout"].(string); ok {
+				fmt.Print(stdout)
+			}
+		}
+		fmt.Println("Agent update initiated. Agent will restart automatically.")
+		return nil
+	case <-time.After(300 * time.Second):
+		return fmt.Errorf("update timeout")
+	}
+}
+
 // printHelp 打印帮助信息
 func printHelp() {
 	fmt.Println("Commands:")
@@ -387,6 +454,7 @@ func printHelp() {
 	fmt.Println("  mv <old> <new>         - Move/rename")
 	fmt.Println("  upload <local> <remote>- Upload file")
 	fmt.Println("  download <remote> <local> - Download file")
+	fmt.Println("  update <agent_binary>  - Update remote agent")
 	fmt.Println("  lcd <path>             - Change local directory")
 	fmt.Println("  lls                    - List local directory")
 	fmt.Println("  agents                 - List online agents")
@@ -403,6 +471,7 @@ func main() {
 	execCmd := flag.String("exec", "", "Execute command and exit")
 	uploadFile := flag.String("upload", "", "Upload file: local:remote")
 	downloadFile := flag.String("download", "", "Download file: remote:local")
+	updateAgent := flag.String("update", "", "Update remote agent with binary file")
 	flag.Parse()
 
 	cfgPath := *configFile
@@ -523,6 +592,27 @@ func main() {
 		return
 	}
 
+	// Agent 更新模式
+	if *updateAgent != "" {
+		time.Sleep(500 * time.Millisecond)
+		// 启动心跳
+		go func() {
+			ticker := time.NewTicker(15 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				if client.conn != nil {
+					client.writeJSON(Message{Type: "ping"})
+				}
+			}
+		}()
+		fmt.Printf("Updating agent with: %s\n", *updateAgent)
+		if err := client.UpdateAgent(*updateAgent); err != nil {
+			fmt.Printf("Error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	fmt.Println("============================================================")
 	fmt.Println("  Remote CLI")
 	fmt.Printf("  Server: %s\n", *serverURL)
@@ -629,6 +719,15 @@ func main() {
 				}
 			} else {
 				fmt.Println("Usage: download <remote> <local>")
+			}
+		case "update":
+			if len(parts) >= 2 {
+				fmt.Println("Updating agent...")
+				if err := client.UpdateAgent(parts[1]); err != nil {
+					fmt.Printf("Error: %v\n", err)
+				}
+			} else {
+				fmt.Println("Usage: update <agent_binary_path>")
 			}
 		default:
 			result, err := client.Execute(line, 60)
