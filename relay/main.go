@@ -8,7 +8,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"log"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -19,6 +19,8 @@ import (
 
 	"remote-manager/pkg/config"
 	"remote-manager/pkg/crypto"
+	"remote-manager/pkg/logger"
+	"remote-manager/pkg/metrics"
 	"remote-manager/pkg/protocol"
 )
 
@@ -37,10 +39,12 @@ type RelayServer struct {
 	keysFile    string                     // 公钥存储文件
 	mu          sync.RWMutex
 	upgrader    websocket.Upgrader
+	log         *logger.Logger        // 结构化日志
+	metrics     *metrics.RelayMetrics // 监控指标
 }
 
 // NewRelayServer 创建中转服务器
-func NewRelayServer(apiKey, keysFile string) *RelayServer {
+func NewRelayServer(apiKey, keysFile string, log *logger.Logger) *RelayServer {
 	s := &RelayServer{
 		apiKey:   apiKey,
 		agents:   make(map[string]*websocket.Conn),
@@ -49,6 +53,8 @@ func NewRelayServer(apiKey, keysFile string) *RelayServer {
 		files:    make(map[string]*Message),
 		keysFile: keysFile,
 		upgrader: websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }},
+		log:      log,
+		metrics:  metrics.NewRelayMetrics(),
 	}
 	s.loadTrustedKeys()
 	return s
@@ -63,10 +69,12 @@ func (s *RelayServer) loadTrustedKeys() {
 	if err != nil {
 		return
 	}
-	var keys struct{ Keys []TrustedKey `json:"keys"` }
+	var keys struct {
+		Keys []TrustedKey `json:"keys"`
+	}
 	json.Unmarshal(data, &keys)
 	s.trustedKeys = keys.Keys
-	log.Printf("Loaded %d trusted keys", len(s.trustedKeys))
+	s.log.Info("Loaded trusted keys", map[string]interface{}{"count": len(s.trustedKeys)})
 }
 
 // saveTrustedKeys 保存受信任的公钥到文件
@@ -103,7 +111,7 @@ func (s *RelayServer) registerKey(key, name string) {
 		Key: key, Name: name, CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
 	})
 	s.saveTrustedKeys()
-	log.Printf("Registered key: %s (%s...)", name, key[:16])
+	s.log.Info("Registered key", map[string]interface{}{"name": name, "key_prefix": key[:16]})
 }
 
 // handleAgent 处理 Agent 的 WebSocket 连接
@@ -138,6 +146,8 @@ func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
 
 	if !authenticated {
 		conn.WriteJSON(Message{Error: "Unauthorized"})
+		s.metrics.AuthFailures.Inc()
+		s.log.Warn("Agent auth failed", map[string]interface{}{"agent_id": auth.AgentID})
 		return
 	}
 
@@ -150,8 +160,10 @@ func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
 	s.agents[agentID] = conn
 	s.mu.Unlock()
 
+	s.metrics.TotalAgentConn.Inc()
+	s.metrics.AgentsOnline.Inc()
 	conn.WriteJSON(Message{Type: "connected", AgentID: agentID})
-	log.Printf("[Agent] Connected: %s", agentID)
+	s.log.Info("Agent connected", map[string]interface{}{"agent_id": agentID})
 
 	// 设置读取超时和 Pong 处理
 	conn.SetReadDeadline(time.Now().Add(120 * time.Second))
@@ -164,7 +176,8 @@ func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		delete(s.agents, agentID)
 		s.mu.Unlock()
-		log.Printf("[Agent] Disconnected: %s", agentID)
+		s.metrics.AgentsOnline.Dec()
+		s.log.Info("Agent disconnected", map[string]interface{}{"agent_id": agentID})
 	}()
 
 	for {
@@ -231,11 +244,15 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 
 	if !authenticated {
 		conn.WriteJSON(Message{Error: "Unauthorized"})
+		s.metrics.AuthFailures.Inc()
+		s.log.Warn("Client auth failed")
 		return
 	}
 
+	s.metrics.TotalClientConn.Inc()
+	s.metrics.ClientsOnline.Inc()
 	conn.WriteJSON(Message{Type: "connected"})
-	log.Printf("[Client] Connected")
+	s.log.Info("Client connected")
 
 	for {
 		var msg Message
@@ -277,11 +294,15 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 			conn.WriteJSON(Message{Type: "pong"})
 		}
 	}
-	log.Printf("[Client] Disconnected")
+	s.metrics.ClientsOnline.Dec()
+	s.log.Info("Client disconnected")
 }
 
 // handleExec 处理命令执行请求，转发给 Agent 并等待结果
 func (s *RelayServer) handleExec(clientConn *websocket.Conn, msg *Message) {
+	startTime := time.Now()
+	s.metrics.CommandsTotal.Inc()
+
 	targetID := msg.TargetID
 	if targetID == "" {
 		targetID = "default"
@@ -292,6 +313,7 @@ func (s *RelayServer) handleExec(clientConn *websocket.Conn, msg *Message) {
 	s.mu.RUnlock()
 
 	if !ok {
+		s.metrics.CommandsFailed.Inc()
 		clientConn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Error: fmt.Sprintf("Agent '%s' not connected", targetID)})
 		return
 	}
@@ -308,6 +330,7 @@ func (s *RelayServer) handleExec(clientConn *websocket.Conn, msg *Message) {
 
 	err := agentConn.WriteJSON(Message{Type: "exec", CmdID: msg.CmdID, Cmd: msg.Cmd, Cwd: msg.Cwd, Timeout: msg.Timeout})
 	if err != nil {
+		s.metrics.CommandsFailed.Inc()
 		clientConn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Error: "Send to agent failed"})
 		return
 	}
@@ -318,8 +341,16 @@ func (s *RelayServer) handleExec(clientConn *websocket.Conn, msg *Message) {
 	}
 	select {
 	case result := <-resultCh:
+		latency := float64(time.Since(startTime).Milliseconds())
+		s.metrics.CommandLatency.Observe(latency)
+		if result.Error != "" {
+			s.metrics.CommandsFailed.Inc()
+		} else {
+			s.metrics.CommandsSuccess.Inc()
+		}
 		clientConn.WriteJSON(result)
 	case <-time.After(time.Duration(timeout+5) * time.Second):
+		s.metrics.CommandsFailed.Inc()
 		clientConn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Error: "Timeout"})
 	}
 }
@@ -390,27 +421,35 @@ func main() {
 	apiKey := flag.String("key", "", "API Key")
 	keysFile := flag.String("keys", "", "Trusted keys file")
 	logFile := flag.String("log", "", "Log file")
+	jsonLog := flag.Bool("json-log", false, "Use JSON log format")
 	flag.Parse()
 
 	cfg, err := config.LoadRelayConfig(*configFile)
 	if err != nil {
-		log.Fatalf("Failed to load config: %v", err)
+		fmt.Printf("Failed to load config: %v\n", err)
+		os.Exit(1)
 	}
 
-	// 设置日志文件
+	// 设置日志
 	logPath := *logFile
 	if logPath == "" {
 		logPath = cfg.LogFile
 	}
+	var logOutput io.Writer = os.Stdout
 	if logPath != "" {
 		f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 		if err != nil {
-			log.Printf("Warning: Cannot open log file %s: %v", logPath, err)
+			fmt.Printf("Warning: Cannot open log file %s: %v\n", logPath, err)
 		} else {
-			log.SetOutput(f)
-			log.Printf("Logging to %s", logPath)
+			logOutput = io.MultiWriter(os.Stdout, f)
 		}
 	}
+	log := logger.New(&logger.Config{
+		Level:    logger.INFO,
+		Output:   logOutput,
+		JSONMode: *jsonLog,
+	})
+
 	if *port == 0 {
 		*port = cfg.Port
 	}
@@ -421,19 +460,20 @@ func main() {
 		*keysFile = cfg.KeysFile
 	}
 	if *apiKey == "" {
-		var err error
 		*apiKey, err = crypto.GenerateAPIKey()
 		if err != nil {
-			log.Fatalf("Failed to generate API key: %v", err)
+			log.Errorf("Failed to generate API key: %v", err)
+			os.Exit(1)
 		}
-		log.Printf("Generated API Key: %s", *apiKey)
+		log.Info("Generated API Key", map[string]interface{}{"key": *apiKey})
 	}
 
-	server := NewRelayServer(*apiKey, *keysFile)
+	server := NewRelayServer(*apiKey, *keysFile, log)
 
 	http.HandleFunc("/ws/agent", server.handleAgent)
 	http.HandleFunc("/ws/client", server.handleClient)
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("OK")) })
+	http.HandleFunc("/metrics", server.metrics.Handler())
 	// 文件下载服务
 	http.HandleFunc("/download/", func(w http.ResponseWriter, r *http.Request) {
 		filename := r.URL.Path[len("/download/"):]
@@ -461,7 +501,9 @@ func main() {
 	})
 
 	addr := fmt.Sprintf(":%d", *port)
-	log.Printf("Relay Server starting on port %d", *port)
-	log.Printf("API Key: %s", *apiKey)
-	log.Fatal(http.ListenAndServe(addr, nil))
+	log.Info("Relay Server starting", map[string]interface{}{"port": *port, "api_key": *apiKey})
+	if err := http.ListenAndServe(addr, nil); err != nil {
+		log.Errorf("Server failed: %v", err)
+		os.Exit(1)
+	}
 }
