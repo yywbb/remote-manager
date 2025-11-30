@@ -24,6 +24,7 @@ import (
 	"remote-manager/pkg/history"
 	"remote-manager/pkg/logger"
 	"remote-manager/pkg/metrics"
+	"remote-manager/pkg/policy"
 	"remote-manager/pkg/protocol"
 )
 
@@ -47,6 +48,7 @@ type RelayServer struct {
 	agentMgr    *agent.Manager        // Agent 管理器
 	history     *history.Store        // 历史记录
 	auth        *auth.Manager         // 认证管理器
+	policy      *policy.Manager       // 策略管理器
 }
 
 // NewRelayServer 创建中转服务器
@@ -386,6 +388,35 @@ func (s *RelayServer) handleExec(clientConn *websocket.Conn, msg *Message) {
 		targetID = "default"
 	}
 
+	// 策略检查
+	if s.policy != nil && s.policy.IsEnabled() {
+		checkResult := s.policy.Check(targetID, msg.Cmd)
+		// 记录审计日志
+		s.policy.Audit(targetID, "", msg.Cmd, checkResult, checkResult.Allowed)
+
+		if !checkResult.Allowed {
+			s.metrics.CommandsFailed.Inc()
+			s.log.Warn("Command blocked by policy", map[string]interface{}{
+				"agent_id": targetID,
+				"command":  msg.Cmd,
+				"reason":   checkResult.DenyReason,
+			})
+			clientConn.WriteJSON(Message{
+				Type:  "result",
+				CmdID: msg.CmdID,
+				Error: fmt.Sprintf("命令被安全策略拦截: %s", checkResult.DenyReason),
+			})
+			return
+		}
+
+		if checkResult.AuditRequired {
+			s.log.Info("High-risk command executed", map[string]interface{}{
+				"agent_id": targetID,
+				"command":  msg.Cmd,
+			})
+		}
+	}
+
 	s.mu.RLock()
 	agentConn, ok := s.agents[targetID]
 	s.mu.RUnlock()
@@ -668,6 +699,22 @@ func main() {
 	server.auth = authMgr
 	if useAuth {
 		log.Info("Authentication enabled", map[string]interface{}{"users_file": cfg.Auth.UsersFile})
+	}
+
+	// 初始化策略管理器
+	policyMgr, err := policy.NewManager(policy.Config{
+		Enabled:     cfg.Policy.Enabled,
+		PolicyFile:  cfg.Policy.PolicyFile,
+		AuditFile:   cfg.Policy.AuditFile,
+		MaxAuditLog: cfg.Policy.MaxAuditLog,
+	})
+	if err != nil {
+		log.Errorf("Failed to initialize policy manager: %v", err)
+	} else {
+		server.policy = policyMgr
+		if cfg.Policy.Enabled {
+			log.Info("Command policy enabled", map[string]interface{}{"policy_file": cfg.Policy.PolicyFile})
+		}
 	}
 
 	http.HandleFunc("/ws/agent", server.handleAgent)
