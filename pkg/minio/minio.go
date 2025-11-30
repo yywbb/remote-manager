@@ -1,0 +1,192 @@
+// Package minio 提供 MinIO 文件传输功能
+package minio
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
+
+	"remote-manager/pkg/config"
+)
+
+// Client MinIO 客户端封装
+type Client struct {
+	client *minio.Client
+	cfg    config.MinIOConfig
+	mu     sync.Mutex
+}
+
+// NewClient 创建 MinIO 客户端
+func NewClient(cfg config.MinIOConfig) (*Client, error) {
+	client, err := minio.New(cfg.Endpoint, &minio.Options{
+		Creds:  credentials.NewStaticV4(cfg.AccessKey, cfg.SecretKey, ""),
+		Secure: cfg.UseSSL,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("MinIO init failed: %v", err)
+	}
+	return &Client{client: client, cfg: cfg}, nil
+}
+
+// EnsureBucket 确保 bucket 存在
+func (c *Client) EnsureBucket(ctx context.Context) error {
+	exists, err := c.client.BucketExists(ctx, c.cfg.Bucket)
+	if err != nil {
+		return fmt.Errorf("check bucket failed: %v", err)
+	}
+	if !exists {
+		err = c.client.MakeBucket(ctx, c.cfg.Bucket, minio.MakeBucketOptions{})
+		if err != nil {
+			return fmt.Errorf("create bucket failed: %v", err)
+		}
+		fmt.Printf("Created bucket: %s\n", c.cfg.Bucket)
+	}
+	return nil
+}
+
+// ProgressReader 带进度的 Reader
+type ProgressReader struct {
+	reader     io.Reader
+	total      int64
+	current    int64
+	onProgress func(current, total int64)
+}
+
+func (pr *ProgressReader) Read(p []byte) (int, error) {
+	n, err := pr.reader.Read(p)
+	pr.current += int64(n)
+	if pr.onProgress != nil {
+		pr.onProgress(pr.current, pr.total)
+	}
+	return n, err
+}
+
+// UploadFile 上传文件到 MinIO（带进度）
+func (c *Client) UploadFile(ctx context.Context, localPath, objectKey string, showProgress bool) error {
+	file, err := os.Open(localPath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	fileInfo, err := file.Stat()
+	if err != nil {
+		return err
+	}
+
+	var reader io.Reader = file
+	if showProgress {
+		reader = &ProgressReader{
+			reader: file,
+			total:  fileInfo.Size(),
+			onProgress: func(current, total int64) {
+				printProgress("Uploading", current, total)
+			},
+		}
+	}
+
+	_, err = c.client.PutObject(ctx, c.cfg.Bucket, objectKey, reader, fileInfo.Size(), minio.PutObjectOptions{
+		ContentType: "application/octet-stream",
+	})
+	if showProgress {
+		fmt.Println() // 换行
+	}
+	return err
+}
+
+// DownloadFile 从 MinIO 下载文件（带进度）
+func (c *Client) DownloadFile(ctx context.Context, objectKey, localPath string, showProgress bool) error {
+	// 获取对象信息
+	objInfo, err := c.client.StatObject(ctx, c.cfg.Bucket, objectKey, minio.StatObjectOptions{})
+	if err != nil {
+		return fmt.Errorf("stat object failed: %v", err)
+	}
+
+	// 创建目录
+	os.MkdirAll(filepath.Dir(localPath), 0755)
+
+	// 下载对象
+	obj, err := c.client.GetObject(ctx, c.cfg.Bucket, objectKey, minio.GetObjectOptions{})
+	if err != nil {
+		return err
+	}
+	defer obj.Close()
+
+	// 创建本地文件
+	file, err := os.Create(localPath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	// 复制数据（带进度）
+	if showProgress {
+		var written int64
+		buf := make([]byte, 32*1024)
+		for {
+			n, readErr := obj.Read(buf)
+			if n > 0 {
+				_, writeErr := file.Write(buf[:n])
+				if writeErr != nil {
+					return writeErr
+				}
+				written += int64(n)
+				printProgress("Downloading", written, objInfo.Size)
+			}
+			if readErr == io.EOF {
+				break
+			}
+			if readErr != nil {
+				return readErr
+			}
+		}
+		fmt.Println() // 换行
+	} else {
+		_, err = io.Copy(file, obj)
+		if err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// DeleteObject 删除对象
+func (c *Client) DeleteObject(ctx context.Context, objectKey string) error {
+	return c.client.RemoveObject(ctx, c.cfg.Bucket, objectKey, minio.RemoveObjectOptions{})
+}
+
+// GetBucket 获取 bucket 名称
+func (c *Client) GetBucket() string {
+	return c.cfg.Bucket
+}
+
+// printProgress 打印进度条
+func printProgress(action string, current, total int64) {
+	if total <= 0 {
+		return
+	}
+	percent := float64(current) / float64(total) * 100
+	barWidth := 30
+	filled := int(float64(barWidth) * float64(current) / float64(total))
+	
+	bar := ""
+	for i := 0; i < barWidth; i++ {
+		if i < filled {
+			bar += "█"
+		} else {
+			bar += "░"
+		}
+	}
+	
+	fmt.Printf("\r  %s: %s %.1f%% (%.2f/%.2f MB)", 
+		action, bar, percent, 
+		float64(current)/1024/1024, 
+		float64(total)/1024/1024)
+}

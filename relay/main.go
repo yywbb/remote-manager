@@ -371,7 +371,10 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 			go s.handleFileChunk(conn, &msg)
 		case "minio_download":
 			// MinIO 文件下载指令转发给 Agent
-			go s.handleMinIODownload(conn, &msg)
+			go s.handleMinIOTransfer(conn, &msg, "minio_download")
+		case "minio_upload":
+			// MinIO 文件上传指令转发给 Agent
+			go s.handleMinIOTransfer(conn, &msg, "minio_upload")
 		case "file_download":
 			s.mu.RLock()
 			file, ok := s.files[msg.TransferID]
@@ -630,8 +633,8 @@ func (s *RelayServer) handleFileChunk(clientConn *websocket.Conn, msg *Message) 
 	}
 }
 
-// handleMinIODownload 处理 MinIO 下载请求，转发给 Agent
-func (s *RelayServer) handleMinIODownload(clientConn *websocket.Conn, msg *Message) {
+// handleMinIOTransfer 处理 MinIO 传输请求，转发给 Agent
+func (s *RelayServer) handleMinIOTransfer(clientConn *websocket.Conn, msg *Message, msgType string) {
 	targetID := msg.TargetID
 	if targetID == "" {
 		targetID = "default"
@@ -660,11 +663,12 @@ func (s *RelayServer) handleMinIODownload(clientConn *websocket.Conn, msg *Messa
 	// 转发给 Agent
 	agentConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
 	err := agentConn.WriteJSON(Message{
-		Type:        "minio_download",
+		Type:        msgType,
 		TransferID:  msg.TransferID,
 		MinioBucket: msg.MinioBucket,
 		MinioKey:    msg.MinioKey,
 		DestPath:    msg.DestPath,
+		Cmd:         msg.Cmd,
 		Filename:    msg.Filename,
 		TotalSize:   msg.TotalSize,
 	})
@@ -674,9 +678,9 @@ func (s *RelayServer) handleMinIODownload(clientConn *websocket.Conn, msg *Messa
 		return
 	}
 
-	s.log.Info("MinIO download forwarded", map[string]interface{}{
+	s.log.Info("MinIO transfer forwarded", map[string]interface{}{
+		"type":     msgType,
 		"agent_id": targetID,
-		"bucket":   msg.MinioBucket,
 		"key":      msg.MinioKey,
 	})
 

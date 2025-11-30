@@ -23,13 +23,12 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/transform"
 
 	"remote-manager/pkg/config"
 	"remote-manager/pkg/crypto"
+	minioutil "remote-manager/pkg/minio"
 	"remote-manager/pkg/protocol"
 )
 
@@ -63,7 +62,7 @@ type Agent struct {
 	cwd         string
 	chunks      map[string]*ChunkInfo // 分片缓存 key=transferID
 	chunksMu    sync.Mutex
-	minioClient *minio.Client
+	minioClient *minioutil.Client
 	minioCfg    config.MinIOConfig
 }
 
@@ -81,12 +80,9 @@ func (a *Agent) initMinIO() error {
 	if a.minioClient != nil {
 		return nil
 	}
-	client, err := minio.New(a.minioCfg.Endpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4(a.minioCfg.AccessKey, a.minioCfg.SecretKey, ""),
-		Secure: a.minioCfg.UseSSL,
-	})
+	client, err := minioutil.NewClient(a.minioCfg)
 	if err != nil {
-		return fmt.Errorf("MinIO init failed: %v", err)
+		return err
 	}
 	a.minioClient = client
 	return nil
@@ -94,7 +90,6 @@ func (a *Agent) initMinIO() error {
 
 // downloadFromMinIO 从 MinIO 下载文件
 func (a *Agent) downloadFromMinIO(msg *Message) map[string]interface{} {
-	bucket := msg.MinioBucket
 	objectKey := msg.MinioKey
 	destPath := msg.DestPath
 	
@@ -113,14 +108,11 @@ func (a *Agent) downloadFromMinIO(msg *Message) map[string]interface{} {
 		destPath = filepath.Join(destPath, msg.Filename)
 	}
 
-	// 创建父目录
-	os.MkdirAll(filepath.Dir(destPath), 0755)
-
-	// 从 MinIO 下载
+	// 从 MinIO 下载（带进度）
 	ctx := context.Background()
-	fmt.Printf("  Downloading from MinIO: %s/%s\n", bucket, objectKey)
+	fmt.Printf("  Downloading: %s\n", objectKey)
 	
-	err := a.minioClient.FGetObject(ctx, bucket, objectKey, destPath, minio.GetObjectOptions{})
+	err := a.minioClient.DownloadFile(ctx, objectKey, destPath, true)
 	if err != nil {
 		return map[string]interface{}{"error": fmt.Sprintf("MinIO download failed: %v", err), "returncode": 1}
 	}
@@ -136,6 +128,41 @@ func (a *Agent) downloadFromMinIO(msg *Message) map[string]interface{} {
 	return map[string]interface{}{
 		"success":    true,
 		"stdout":     fmt.Sprintf("Saved: %s (%.2f MB)\n", destPath, float64(size)/1024/1024),
+		"returncode": 0,
+	}
+}
+
+// uploadToMinIO 上传文件到 MinIO
+func (a *Agent) uploadToMinIO(msg *Message) map[string]interface{} {
+	objectKey := msg.MinioKey
+	srcPath := msg.Cmd // 源文件路径
+	
+	srcPath = a.resolvePath(srcPath)
+
+	// 检查文件是否存在
+	fileInfo, err := os.Stat(srcPath)
+	if err != nil {
+		return map[string]interface{}{"error": fmt.Sprintf("File not found: %v", err), "returncode": 1}
+	}
+
+	// 初始化 MinIO 客户端
+	if err := a.initMinIO(); err != nil {
+		return map[string]interface{}{"error": err.Error(), "returncode": 1}
+	}
+
+	// 上传到 MinIO（带进度）
+	ctx := context.Background()
+	fmt.Printf("  Uploading: %s (%.2f MB)\n", srcPath, float64(fileInfo.Size())/1024/1024)
+	
+	err = a.minioClient.UploadFile(ctx, srcPath, objectKey, true)
+	if err != nil {
+		return map[string]interface{}{"error": fmt.Sprintf("MinIO upload failed: %v", err), "returncode": 1}
+	}
+
+	fmt.Printf("  Uploaded: %s\n", objectKey)
+	return map[string]interface{}{
+		"success":    true,
+		"stdout":     fmt.Sprintf("Uploaded: %s (%.2f MB)\n", filepath.Base(srcPath), float64(fileInfo.Size())/1024/1024),
 		"returncode": 0,
 	}
 }
@@ -681,6 +708,19 @@ func (a *Agent) Run() {
 					fmt.Printf("[MinIO Download] %s -> %s\n", m.MinioKey, m.DestPath)
 					os.Stdout.Sync()
 					result := a.downloadFromMinIO(&m)
+					resp := Message{Type: "file_result", TransferID: m.TransferID, Result: result}
+					if errMsg, ok := result["error"].(string); ok && errMsg != "" {
+						resp.Error = errMsg
+					}
+					a.writeJSON(resp)
+					os.Stdout.Sync()
+				}(msg)
+			case "minio_upload":
+				// 上传文件到 MinIO
+				go func(m Message) {
+					fmt.Printf("[MinIO Upload] %s -> %s\n", m.Cmd, m.MinioKey)
+					os.Stdout.Sync()
+					result := a.uploadToMinIO(&m)
 					resp := Message{Type: "file_result", TransferID: m.TransferID, Result: result}
 					if errMsg, ok := result["error"].(string); ok && errMsg != "" {
 						resp.Error = errMsg

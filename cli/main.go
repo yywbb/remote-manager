@@ -6,7 +6,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/base64"
 	"flag"
 	"fmt"
 	"os"
@@ -18,11 +17,10 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/minio/minio-go/v7"
-	"github.com/minio/minio-go/v7/pkg/credentials"
 
 	"remote-manager/pkg/config"
 	"remote-manager/pkg/crypto"
+	minioutil "remote-manager/pkg/minio"
 	"remote-manager/pkg/protocol"
 )
 
@@ -64,7 +62,7 @@ type Client struct {
 	pending     map[string]chan *Message
 	mu          sync.Mutex
 	wsMu        sync.Mutex // websocket 写入锁
-	minioClient *minio.Client
+	minioClient *minioutil.Client
 	minioCfg    config.MinIOConfig
 }
 
@@ -87,29 +85,12 @@ func (c *Client) initMinIO() error {
 	if c.minioClient != nil {
 		return nil
 	}
-	client, err := minio.New(c.minioCfg.Endpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4(c.minioCfg.AccessKey, c.minioCfg.SecretKey, ""),
-		Secure: c.minioCfg.UseSSL,
-	})
+	client, err := minioutil.NewClient(c.minioCfg)
 	if err != nil {
-		return fmt.Errorf("MinIO init failed: %v", err)
+		return err
 	}
 	c.minioClient = client
-	
-	// 确保 bucket 存在
-	ctx := context.Background()
-	exists, err := client.BucketExists(ctx, c.minioCfg.Bucket)
-	if err != nil {
-		return fmt.Errorf("check bucket failed: %v", err)
-	}
-	if !exists {
-		err = client.MakeBucket(ctx, c.minioCfg.Bucket, minio.MakeBucketOptions{})
-		if err != nil {
-			return fmt.Errorf("create bucket failed: %v", err)
-		}
-		fmt.Printf("Created bucket: %s\n", c.minioCfg.Bucket)
-	}
-	return nil
+	return client.EnsureBucket(context.Background())
 }
 
 // Connect 连接到中转服务器
@@ -266,17 +247,14 @@ func (c *Client) Upload(localPath, remotePath string) error {
 	transferID, _ := crypto.GenerateTransferID()
 	objectKey := fmt.Sprintf("transfers/%s/%s", transferID, filepath.Base(localPath))
 
-	// 上传到 MinIO
+	// 上传到 MinIO（带进度条）
 	ctx := context.Background()
-	fmt.Printf("Uploading to MinIO: %s (%.2f MB)...\n", filepath.Base(localPath), float64(fileInfo.Size())/1024/1024)
+	fmt.Printf("Uploading: %s (%.2f MB)\n", filepath.Base(localPath), float64(fileInfo.Size())/1024/1024)
 	
-	_, err = c.minioClient.FPutObject(ctx, c.minioCfg.Bucket, objectKey, localPath, minio.PutObjectOptions{
-		ContentType: "application/octet-stream",
-	})
+	err = c.minioClient.UploadFile(ctx, localPath, objectKey, true)
 	if err != nil {
 		return fmt.Errorf("MinIO upload failed: %v", err)
 	}
-	fmt.Println("  MinIO upload complete")
 
 	// 通知 Agent 从 MinIO 下载
 	return c.notifyAgentDownload(transferID, objectKey, remotePath, fileInfo.Size())
@@ -325,18 +303,18 @@ func (c *Client) notifyAgentDownload(transferID, objectKey, destPath string, fil
 	}
 }
 
-// Download 从远程下载文件
+// Download 从远程下载文件（通过 MinIO）
 func (c *Client) Download(remotePath, localPath string) error {
-	transferID, _ := crypto.GenerateTransferID()
-	result, err := c.Execute(fmt.Sprintf("__send_file__ %s %s", remotePath, transferID), 120)
-	if err != nil {
+	// 初始化 MinIO 客户端
+	if err := c.initMinIO(); err != nil {
 		return err
 	}
-	if result.Error != "" {
-		return fmt.Errorf(result.Error)
-	}
-	time.Sleep(500 * time.Millisecond)
 
+	// 生成唯一的 Object Key
+	transferID, _ := crypto.GenerateTransferID()
+	objectKey := fmt.Sprintf("transfers/%s/%s", transferID, filepath.Base(remotePath))
+
+	// 通知 Agent 上传到 MinIO
 	resultCh := make(chan *Message, 1)
 	c.mu.Lock()
 	c.pending[transferID] = resultCh
@@ -347,32 +325,55 @@ func (c *Client) Download(remotePath, localPath string) error {
 		c.mu.Unlock()
 	}()
 
-	c.writeJSON(Message{Type: "file_download", TransferID: transferID})
-
-	select {
-	case msg := <-resultCh:
-		if msg.Error != "" {
-			return fmt.Errorf(msg.Error)
-		}
-		data, err := base64.StdEncoding.DecodeString(msg.Data)
-		if err != nil {
-			return err
-		}
-		if !filepath.IsAbs(localPath) {
-			localPath = filepath.Join(c.localCwd, localPath)
-		}
-		if info, err := os.Stat(localPath); err == nil && info.IsDir() {
-			localPath = filepath.Join(localPath, msg.Filename)
-		}
-		os.MkdirAll(filepath.Dir(localPath), 0755)
-		if err := os.WriteFile(localPath, data, 0644); err != nil {
-			return err
-		}
-		fmt.Printf("Downloaded: %s (%d bytes)\n", localPath, len(data))
-		return nil
-	case <-time.After(60 * time.Second):
-		return fmt.Errorf("download timeout")
+	fmt.Println("Requesting file from agent...")
+	err := c.writeJSON(Message{
+		Type:        "minio_upload",
+		TransferID:  transferID,
+		TargetID:    c.targetID,
+		MinioBucket: c.minioCfg.Bucket,
+		MinioKey:    objectKey,
+		Cmd:         remotePath, // 源文件路径
+		Filename:    filepath.Base(remotePath),
+	})
+	if err != nil {
+		return err
 	}
+
+	// 等待 Agent 上传完成
+	select {
+	case result := <-resultCh:
+		if result.Error != "" {
+			return fmt.Errorf(result.Error)
+		}
+	case <-time.After(300 * time.Second):
+		return fmt.Errorf("upload timeout")
+	}
+
+	// 从 MinIO 下载到本地
+	if !filepath.IsAbs(localPath) {
+		localPath = filepath.Join(c.localCwd, localPath)
+	}
+	if info, err := os.Stat(localPath); err == nil && info.IsDir() {
+		localPath = filepath.Join(localPath, filepath.Base(remotePath))
+	}
+
+	fmt.Printf("Downloading: %s\n", filepath.Base(remotePath))
+	ctx := context.Background()
+	err = c.minioClient.DownloadFile(ctx, objectKey, localPath, true)
+	if err != nil {
+		return fmt.Errorf("MinIO download failed: %v", err)
+	}
+
+	// 清理 MinIO 上的临时文件
+	c.minioClient.DeleteObject(ctx, objectKey)
+
+	fileInfo, _ := os.Stat(localPath)
+	size := int64(0)
+	if fileInfo != nil {
+		size = fileInfo.Size()
+	}
+	fmt.Printf("Saved: %s (%.2f MB)\n", localPath, float64(size)/1024/1024)
+	return nil
 }
 
 // printHelp 打印帮助信息
