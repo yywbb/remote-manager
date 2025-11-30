@@ -29,3 +29,14 @@ agent/workspace/
 # 日志文件
 *.log
 relay/relay.log
+
+# 部署敏感信息
+deploy/SERVER_INFO.md
+deploy/users.json
+*-linux
+
+# 数据文件
+users.json
+agents.json
+command_history.json
+audit_log.json

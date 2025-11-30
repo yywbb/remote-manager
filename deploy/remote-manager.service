@@ -1,0 +1,16 @@
+[Unit]
+Description=Remote Manager Relay Server v2
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/remote-manager-v2
+ExecStart=/opt/remote-manager-v2/relay-server -port 8851 -config config.json
+Restart=always
+RestartSec=5
+StandardOutput=append:/opt/remote-manager-v2/logs/relay.log
+StandardError=append:/opt/remote-manager-v2/logs/relay.log
+
+[Install]
+WantedBy=multi-user.target
