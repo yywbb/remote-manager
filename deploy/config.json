@@ -1,0 +1,10 @@
+{
+  "port": 8851,
+  "key": "a81f1b407e09d598190e7cd5ca84fcb98aee40bba73e8d7cc77c89542795df4a",
+  "keys_file": "trusted_keys.json",
+  "auth": {
+    "enabled": true,
+    "users_file": "users.json",
+    "session_ttl_hours": 24
+  }
+}

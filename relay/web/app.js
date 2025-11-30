@@ -383,7 +383,10 @@ function updateHistoryList(history) {
         return;
     }
     
-    tbody.innerHTML = history.map(item => `
+    // 存储历史数据供详情查看
+    window._historyData = history;
+    
+    tbody.innerHTML = history.map((item, index) => `
         <tr class="hover:bg-gray-750">
             <td class="px-4 py-3 text-sm text-gray-400">${formatTime(item.start_time)}</td>
             <td class="px-4 py-3 font-mono text-sm">${escapeHtml(item.agent_id)}</td>
@@ -395,7 +398,7 @@ function updateHistoryList(history) {
             </td>
             <td class="px-4 py-3 text-sm">${item.duration_ms}ms</td>
             <td class="px-4 py-3">
-                <button onclick='showDetail(${JSON.stringify(item).replace(/'/g, "\\'")})' class="text-blue-400 hover:text-blue-300 text-sm">详情</button>
+                <button onclick="showDetail(${index})" class="text-blue-400 hover:text-blue-300 text-sm">详情</button>
             </td>
         </tr>
     `).join('');
@@ -407,7 +410,10 @@ function updateHistoryList(history) {
     document.getElementById('statSuccessRate').textContent = total > 0 ? Math.round(success / total * 100) + '%' : '0%';
 }
 
-function showDetail(item) {
+function showDetail(index) {
+    const item = window._historyData[index];
+    if (!item) return;
+    
     const modal = document.getElementById('detailModal');
     const content = document.getElementById('modalContent');
     

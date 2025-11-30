@@ -249,6 +249,7 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadDeadline(time.Time{})
 
 	authenticated := false
+	// 1. 检查 API Key
 	if auth.APIKey == s.apiKey {
 		authenticated = true
 		if auth.ClientKey != "" {
@@ -258,7 +259,21 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 			}
 			s.registerKey(auth.ClientKey, name)
 		}
-	} else if auth.ClientKey != "" && s.checkClientKey(auth.ClientKey) {
+	}
+	// 2. 检查已注册的客户端密钥
+	if !authenticated && auth.ClientKey != "" && s.checkClientKey(auth.ClientKey) {
+		authenticated = true
+	}
+	// 3. 检查 Web UI 登录 session（通过 Cookie）
+	if !authenticated && s.auth != nil {
+		if cookie, err := r.Cookie("rm_session"); err == nil {
+			if _, valid := s.auth.ValidateSession(cookie.Value); valid {
+				authenticated = true
+			}
+		}
+	}
+	// 4. 未启用认证时，允许所有连接
+	if !authenticated && s.auth == nil {
 		authenticated = true
 	}
 
