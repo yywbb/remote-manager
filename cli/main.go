@@ -293,7 +293,6 @@ func main() {
 	configFile := flag.String("config", "", "Config file path")
 	serverURL := flag.String("server", "", "Relay server URL")
 	apiKey := flag.String("key", "", "API Key (for first registration)")
-	keyFile := flag.String("keyfile", "", "Local key file")
 	targetID := flag.String("target", "", "Target Agent ID")
 	execCmd := flag.String("exec", "", "Execute command and exit")
 	uploadFile := flag.String("upload", "", "Upload file: local:remote")
@@ -316,12 +315,6 @@ func main() {
 	if *apiKey == "" {
 		*apiKey = cfg.Key
 	}
-	if *keyFile == "" {
-		*keyFile = cfg.KeyFile
-		if *keyFile == "" {
-			*keyFile = ".cli_key"
-		}
-	}
 	if *targetID == "" {
 		*targetID = cfg.Target
 		if *targetID == "" {
@@ -329,9 +322,10 @@ func main() {
 		}
 	}
 
-	clientKey, err := crypto.LoadOrCreateKey(*keyFile)
+	// 使用机器唯一标识作为客户端密钥
+	clientKey, err := crypto.GetMachineKey()
 	if err != nil {
-		fmt.Printf("Failed to load/create client key: %v\n", err)
+		fmt.Printf("Failed to get machine key: %v\n", err)
 		os.Exit(1)
 	}
 

@@ -38,7 +38,6 @@ type RuntimeConfig struct {
 	ServerURL    string
 	APIKey       string
 	ClientKey    string
-	KeyFile      string
 	AgentID      string
 	ReconnectSec int
 }
@@ -500,7 +499,6 @@ func main() {
 	configFile := flag.String("config", "", "Config file path")
 	serverURL := flag.String("server", "", "Relay server URL")
 	apiKey := flag.String("key", "", "API Key (for first registration)")
-	keyFile := flag.String("keyfile", "", "Local key file")
 	agentID := flag.String("id", "", "Agent ID")
 	reconnect := flag.Int("reconnect", 5, "Reconnect interval (seconds)")
 	flag.Parse()
@@ -521,12 +519,7 @@ func main() {
 	if *apiKey == "" {
 		*apiKey = cfg.Key
 	}
-	if *keyFile == "" {
-		*keyFile = cfg.KeyFile
-		if *keyFile == "" {
-			*keyFile = ".agent_key"
-		}
-	}
+
 	// 加载或生成 Agent ID
 	idFile := cfg.IDFile
 	if idFile == "" {
@@ -546,9 +539,10 @@ func main() {
 		fmt.Printf("Generated Agent ID: %s\n", *agentID)
 	}
 
-	clientKey, err := crypto.LoadOrCreateKey(*keyFile)
+	// 使用机器唯一标识作为客户端密钥
+	clientKey, err := crypto.GetMachineKey()
 	if err != nil {
-		fmt.Printf("Failed to load/create client key: %v\n", err)
+		fmt.Printf("Failed to get machine key: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Printf("Server: %s\n", *serverURL)
@@ -559,7 +553,6 @@ func main() {
 		ServerURL:    *serverURL,
 		APIKey:       *apiKey,
 		ClientKey:    clientKey,
-		KeyFile:      *keyFile,
 		AgentID:      *agentID,
 		ReconnectSec: *reconnect,
 	}

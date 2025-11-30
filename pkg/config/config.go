@@ -39,7 +39,6 @@ type RelayConfig struct {
 type AgentConfig struct {
 	Server       string `json:"server"`
 	Key          string `json:"key"`
-	KeyFile      string `json:"keyfile"`
 	AgentID      string `json:"agent_id"`
 	IDFile       string `json:"idfile"`
 	ReconnectSec int    `json:"reconnect_sec"`
@@ -49,7 +48,6 @@ type AgentConfig struct {
 type CLIConfig struct {
 	Server  string `json:"server"`
 	Key     string `json:"key"`
-	KeyFile string `json:"keyfile"`
 	Target  string `json:"target"`
 	Timeout int    `json:"timeout"`
 }
@@ -65,8 +63,7 @@ func DefaultRelayConfig() *RelayConfig {
 // DefaultAgentConfig 返回默认 Agent 配置
 func DefaultAgentConfig() *AgentConfig {
 	return &AgentConfig{
-		Server:       "http://localhost:8850",
-		KeyFile:      ".agent_key",
+		Server:       "http://localhost:8851",
 		IDFile:       ".agent_id",
 		ReconnectSec: 5,
 	}
@@ -75,8 +72,7 @@ func DefaultAgentConfig() *AgentConfig {
 // DefaultCLIConfig 返回默认 CLI 配置
 func DefaultCLIConfig() *CLIConfig {
 	return &CLIConfig{
-		Server:  "http://localhost:8850",
-		KeyFile: ".cli_key",
+		Server:  "http://localhost:8851",
 		Target:  "default",
 		Timeout: 60,
 	}

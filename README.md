@@ -125,10 +125,11 @@ cd relay
 ```json
 {
   "server": "http://relay-server:8851",
-  "key": "your-api-key",
-  "keyfile": ".agent_key"
+  "key": "your-api-key"
 }
 ```
+
+> **注意**: Agent 和 CLI 使用机器唯一标识进行认证，无需配置 keyfile。同一台电脑始终使用相同密钥。
 
 ### Relay config.json 示例（含 TLS 和认证）
 
@@ -272,7 +273,7 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 | `agents.json` | Agent 信息持久化 |
 | `command_history.json` | 命令历史 |
 | `audit_log.json` | 审计日志 |
-| `.agent_key` / `.cli_key` | 本地密钥文件 |
+| `.agent_id` | Agent ID 文件（自动生成） |
 
 ## License
 
