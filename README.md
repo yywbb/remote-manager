@@ -1,6 +1,15 @@
 # Remote Manager
 
-远程命令管理系统，通过云端中转实现本地电脑操作部署电脑。
+远程命令管理系统，通过云端中转实现跨网络的远程命令执行和文件传输。
+
+## 特性
+
+- **安全通信** - WebSocket 加密传输，公钥认证机制
+- **多 Agent 管理** - 分组、标签、批量命令执行
+- **Web 管理界面** - 现代化深色主题 UI
+- **监控指标** - Prometheus 格式指标输出
+- **命令历史** - 完整的执行记录和审计日志
+- **文件传输** - 双向文件上传/下载
 
 ## 架构
 
@@ -8,53 +17,176 @@
 ┌─────────────┐      ┌─────────────┐      ┌─────────────┐
 │  本地电脑    │ WS   │   云服务器   │ WS   │  部署电脑   │
 │   (cli)     │ ═══> │   (relay)   │ <═══ │   (agent)   │
+│  Web UI     │      │  Web UI     │      │             │
 └─────────────┘      └─────────────┘      └─────────────┘
 ```
 
 ## 目录结构
 
-- `relay/` - 云端中转服务器
-- `agent/` - 部署电脑 Agent
-- `cli/` - 本地命令行客户端
+```
+remote-manager/
+├── relay/          # 云端中转服务器
+│   ├── main.go
+│   └── web/        # Web 管理界面
+├── agent/          # 部署电脑 Agent
+├── cli/            # 命令行客户端
+└── pkg/            # 公共包
+    ├── protocol/   # 通信协议
+    ├── crypto/     # 密钥生成
+    ├── config/     # 配置管理
+    ├── logger/     # 结构化日志
+    ├── metrics/    # 监控指标
+    ├── agent/      # Agent 管理
+    └── history/    # 历史记录
+```
 
-## 使用
+## 快速开始
 
-### 1. 云端部署 relay
+### 1. 编译
+
+```bash
+# 编译所有组件
+cd relay && go build -o relay-server.exe .
+cd ../agent && go build -o remote-agent.exe .
+cd ../cli && go build -o remote-cli.exe .
+```
+
+### 2. 部署 Relay 服务器
 
 ```bash
 cd relay
-go run main.go
-# 记下生成的 API Key
+./relay-server.exe -port 8850
+# 首次运行会生成 API Key，请保存
 ```
 
-### 2. 部署电脑运行 agent
+访问 `http://localhost:8850` 打开 Web 管理界面。
 
-首次（注册公钥）:
-```cmd
-remote-agent.exe -key API_KEY
+### 3. 运行 Agent
+
+```bash
+# 首次运行（注册公钥）
+./remote-agent.exe -server http://relay-server:8850 -key YOUR_API_KEY
+
+# 之后运行（自动使用公钥认证）
+./remote-agent.exe -server http://relay-server:8850
 ```
 
-之后:
-```cmd
-remote-agent.exe
+### 4. 使用 CLI
+
+```bash
+# 首次运行（注册公钥）
+./remote-cli.exe -server http://relay-server:8850 -key YOUR_API_KEY
+
+# 之后运行
+./remote-cli.exe -server http://relay-server:8850
 ```
 
-### 3. 本地运行 cli
+## 命令行参数
 
-首次（注册公钥）:
-```cmd
-remote-cli.exe -key API_KEY
-```
+### Relay
 
-之后:
-```cmd
-remote-cli.exe
-```
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `-port` | 监听端口 | 8850 |
+| `-key` | API Key | 自动生成 |
+| `-keys` | 受信任公钥文件 | trusted_keys.json |
+| `-config` | 配置文件 | config.json |
+| `-log` | 日志文件 | - |
+| `-json-log` | JSON 日志格式 | false |
+
+### Agent
+
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `-server` | Relay 服务器地址 | http://localhost:8850 |
+| `-key` | API Key（首次注册） | - |
+| `-id` | Agent ID | 自动生成 |
+| `-reconnect` | 重连间隔（秒） | 5 |
+
+### CLI
+
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `-server` | Relay 服务器地址 | http://localhost:8850 |
+| `-key` | API Key（首次注册） | - |
+| `-target` | 目标 Agent ID | default |
+| `-exec` | 执行命令后退出 | - |
+| `-upload` | 上传文件 (local:remote) | - |
+| `-download` | 下载文件 (remote:local) | - |
 
 ## 配置文件
 
-各组件都支持 `config.json` 配置文件，避免每次输入参数。
+### config.json 示例
 
-## 公钥认证
+```json
+{
+  "server": "http://relay-server:8850",
+  "key": "your-api-key",
+  "keyfile": ".agent_key"
+}
+```
 
-首次使用需要 API Key 注册公钥，之后自动使用公钥认证，无需再输入 Key。
+## 环境变量
+
+| 变量 | 说明 |
+|------|------|
+| `RELAY_PORT` | Relay 端口 |
+| `RELAY_API_KEY` | Relay API Key |
+| `AGENT_SERVER` | Agent 服务器地址 |
+| `AGENT_API_KEY` | Agent API Key |
+| `CLI_SERVER` | CLI 服务器地址 |
+
+## Web 管理界面
+
+访问 Relay 服务器地址即可使用 Web UI：
+
+- **仪表盘** - Agent 列表、在线状态、分组标签
+- **命令执行** - 单目标/批量执行、实时输出
+- **历史记录** - 命令历史查看、搜索
+- **监控指标** - 连接统计、命令统计
+
+## API 端点
+
+| 路径 | 方法 | 说明 |
+|------|------|------|
+| `/api/agents` | GET | 获取 Agent 列表 |
+| `/api/history` | GET | 获取命令历史 |
+| `/metrics` | GET | Prometheus 指标 |
+| `/health` | GET | 健康检查 |
+| `/ws/agent` | WS | Agent 连接 |
+| `/ws/client` | WS | 客户端连接 |
+
+## CLI 交互命令
+
+| 命令 | 说明 |
+|------|------|
+| `ls` / `dir` | 列出目录 |
+| `cd <path>` | 切换目录 |
+| `cat <file>` | 查看文件 |
+| `upload <local> <remote>` | 上传文件 |
+| `download <remote> <local>` | 下载文件 |
+| `agents` | 列出在线 Agent |
+| `target <id>` | 切换目标 Agent |
+| `help` | 显示帮助 |
+| `exit` | 退出 |
+
+## 安全说明
+
+1. **API Key** - 首次连接时使用，用于注册公钥
+2. **公钥认证** - 注册后自动使用公钥认证
+3. **密钥生成** - 使用 `crypto/rand` 密码学安全随机数
+4. **文件限制** - 单文件最大 50MB
+
+## 数据文件
+
+| 文件 | 说明 |
+|------|------|
+| `trusted_keys.json` | 受信任的公钥列表 |
+| `agents.json` | Agent 信息持久化 |
+| `command_history.json` | 命令历史 |
+| `audit_log.json` | 审计日志 |
+| `.agent_key` / `.cli_key` | 本地密钥文件 |
+
+## License
+
+MIT
