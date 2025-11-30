@@ -263,7 +263,7 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 1. **API Key** - 首次连接时使用，用于注册公钥
 2. **公钥认证** - 注册后自动使用公钥认证
 3. **密钥生成** - 使用 `crypto/rand` 密码学安全随机数
-4. **文件限制** - 单文件最大 50MB
+4. **文件限制** - 单文件最大 100MB
 
 ## 数据文件
 

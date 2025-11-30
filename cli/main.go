@@ -172,9 +172,9 @@ func (c *Client) Upload(localPath, remotePath string) error {
 		return err
 	}
 
-	// 安全检查：限制文件大小 (50MB)
-	if len(data) > 50*1024*1024 {
-		return fmt.Errorf("file too large (max 50MB)")
+	// 安全检查：限制文件大小 (100MB)
+	if len(data) > 100*1024*1024 {
+		return fmt.Errorf("file too large (max 100MB)")
 	}
 
 	transferID, _ := crypto.GenerateTransferID()

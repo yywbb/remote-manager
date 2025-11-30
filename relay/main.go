@@ -509,9 +509,9 @@ func (s *RelayServer) handleFileToAgent(clientConn *websocket.Conn, msg *Message
 		targetID = "default"
 	}
 
-	// 安全检查：限制文件大小 (50MB)
-	if len(msg.Data) > 50*1024*1024*4/3 { // base64 编码后的大小
-		clientConn.WriteJSON(Message{Type: "file_result", TransferID: msg.TransferID, Error: "File too large (max 50MB)"})
+	// 安全检查：限制文件大小 (100MB)
+	if len(msg.Data) > 100*1024*1024*4/3 { // base64 编码后的大小
+		clientConn.WriteJSON(Message{Type: "file_result", TransferID: msg.TransferID, Error: "File too large (max 100MB)"})
 		return
 	}
 
