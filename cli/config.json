@@ -1,6 +1,6 @@
 {
-  "server": "http://115.190.85.224:8850",
-  "key": "Ujau8Zq0qNFEV9LGb86X5C1AnF7IUhTFiM5M_4AxWeFAXxAw",
+  "server": "http://115.190.85.224:8851",
+  "key": "a81f1b407e09d598190e7cd5ca84fcb98aee40bba73e8d7cc77c89542795df4a",
   "keyfile": ".cli_key",
-  "target": "AGENT-74C7ER6Z"
+  "target": ""
 }

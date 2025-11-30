@@ -55,30 +55,30 @@ cd ../cli && go build -o remote-cli.exe .
 
 ```bash
 cd relay
-./relay-server.exe -port 8850
+./relay-server.exe -port 8851
 # 首次运行会生成 API Key，请保存
 ```
 
-访问 `http://localhost:8850` 打开 Web 管理界面。
+访问 `http://localhost:8851` 打开 Web 管理界面。
 
 ### 3. 运行 Agent
 
 ```bash
 # 首次运行（注册公钥）
-./remote-agent.exe -server http://relay-server:8850 -key YOUR_API_KEY
+./remote-agent.exe -server http://relay-server:8851 -key YOUR_API_KEY
 
 # 之后运行（自动使用公钥认证）
-./remote-agent.exe -server http://relay-server:8850
+./remote-agent.exe -server http://relay-server:8851
 ```
 
 ### 4. 使用 CLI
 
 ```bash
 # 首次运行（注册公钥）
-./remote-cli.exe -server http://relay-server:8850 -key YOUR_API_KEY
+./remote-cli.exe -server http://relay-server:8851 -key YOUR_API_KEY
 
 # 之后运行
-./remote-cli.exe -server http://relay-server:8850
+./remote-cli.exe -server http://relay-server:8851
 ```
 
 ## 命令行参数
@@ -87,7 +87,7 @@ cd relay
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
-| `-port` | 监听端口 | 8850 |
+| `-port` | 监听端口 | 8851 |
 | `-key` | API Key | 自动生成 |
 | `-keys` | 受信任公钥文件 | trusted_keys.json |
 | `-config` | 配置文件 | config.json |
@@ -102,7 +102,7 @@ cd relay
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
-| `-server` | Relay 服务器地址 | http://localhost:8850 |
+| `-server` | Relay 服务器地址 | http://localhost:8851 |
 | `-key` | API Key（首次注册） | - |
 | `-id` | Agent ID | 自动生成 |
 | `-reconnect` | 重连间隔（秒） | 5 |
@@ -111,7 +111,7 @@ cd relay
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
-| `-server` | Relay 服务器地址 | http://localhost:8850 |
+| `-server` | Relay 服务器地址 | http://localhost:8851 |
 | `-key` | API Key（首次注册） | - |
 | `-target` | 目标 Agent ID | default |
 | `-exec` | 执行命令后退出 | - |
@@ -124,7 +124,7 @@ cd relay
 
 ```json
 {
-  "server": "http://relay-server:8850",
+  "server": "http://relay-server:8851",
   "key": "your-api-key",
   "keyfile": ".agent_key"
 }
@@ -134,7 +134,7 @@ cd relay
 
 ```json
 {
-  "port": 8850,
+  "port": 8851,
   "key": "your-api-key",
   "keys_file": "trusted_keys.json",
   "tls": {
@@ -188,10 +188,10 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 
 ```bash
 # Agent 使用 https:// 地址
-./remote-agent.exe -server https://relay-server:8850
+./remote-agent.exe -server https://relay-server:8851
 
 # CLI 使用 https:// 地址
-./remote-cli.exe -server https://relay-server:8850
+./remote-cli.exe -server https://relay-server:8851
 ```
 
 ## 用户认证
