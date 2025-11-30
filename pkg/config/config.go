@@ -27,6 +27,12 @@ type RelayConfig struct {
 		AdminUser     string `json:"admin_user"`
 		AdminPassword string `json:"admin_password"`
 	} `json:"auth"`
+	Policy struct {
+		Enabled     bool   `json:"enabled"`
+		PolicyFile  string `json:"policy_file"`
+		AuditFile   string `json:"audit_file"`
+		MaxAuditLog int    `json:"max_audit_log"`
+	} `json:"policy"`
 }
 
 // AgentConfig Agent 配置
