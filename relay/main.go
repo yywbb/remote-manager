@@ -369,6 +369,9 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 		case "file_chunk":
 			// 分片传输
 			go s.handleFileChunk(conn, &msg)
+		case "minio_download":
+			// MinIO 文件下载指令转发给 Agent
+			go s.handleMinIODownload(conn, &msg)
 		case "file_download":
 			s.mu.RLock()
 			file, ok := s.files[msg.TransferID]
@@ -624,6 +627,65 @@ func (s *RelayServer) handleFileChunk(clientConn *websocket.Conn, msg *Message) 
 		clientConn.WriteJSON(result)
 	case <-time.After(60 * time.Second):
 		clientConn.WriteJSON(Message{Type: "chunk_result", TransferID: chunkID, Error: "Timeout"})
+	}
+}
+
+// handleMinIODownload 处理 MinIO 下载请求，转发给 Agent
+func (s *RelayServer) handleMinIODownload(clientConn *websocket.Conn, msg *Message) {
+	targetID := msg.TargetID
+	if targetID == "" {
+		targetID = "default"
+	}
+
+	s.mu.RLock()
+	agentConn, ok := s.agents[targetID]
+	s.mu.RUnlock()
+
+	if !ok {
+		clientConn.WriteJSON(Message{Type: "file_result", TransferID: msg.TransferID, Error: fmt.Sprintf("Agent '%s' not connected", targetID)})
+		return
+	}
+
+	// 注册等待结果
+	resultCh := make(chan *Message, 1)
+	s.mu.Lock()
+	s.pending[msg.TransferID] = resultCh
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, msg.TransferID)
+		s.mu.Unlock()
+	}()
+
+	// 转发给 Agent
+	agentConn.SetWriteDeadline(time.Now().Add(30 * time.Second))
+	err := agentConn.WriteJSON(Message{
+		Type:        "minio_download",
+		TransferID:  msg.TransferID,
+		MinioBucket: msg.MinioBucket,
+		MinioKey:    msg.MinioKey,
+		DestPath:    msg.DestPath,
+		Filename:    msg.Filename,
+		TotalSize:   msg.TotalSize,
+	})
+	agentConn.SetWriteDeadline(time.Time{})
+	if err != nil {
+		clientConn.WriteJSON(Message{Type: "file_result", TransferID: msg.TransferID, Error: "Send to agent failed: " + err.Error()})
+		return
+	}
+
+	s.log.Info("MinIO download forwarded", map[string]interface{}{
+		"agent_id": targetID,
+		"bucket":   msg.MinioBucket,
+		"key":      msg.MinioKey,
+	})
+
+	// 等待 Agent 返回结果（大文件需要更长超时）
+	select {
+	case result := <-resultCh:
+		clientConn.WriteJSON(result)
+	case <-time.After(300 * time.Second):
+		clientConn.WriteJSON(Message{Type: "file_result", TransferID: msg.TransferID, Error: "Timeout"})
 	}
 }
 

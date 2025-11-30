@@ -35,21 +35,32 @@ type RelayConfig struct {
 	} `json:"policy"`
 }
 
+// MinIOConfig MinIO 配置
+type MinIOConfig struct {
+	Endpoint  string `json:"endpoint"`
+	AccessKey string `json:"access_key"`
+	SecretKey string `json:"secret_key"`
+	Bucket    string `json:"bucket"`
+	UseSSL    bool   `json:"use_ssl"`
+}
+
 // AgentConfig Agent 配置
 type AgentConfig struct {
-	Server       string `json:"server"`
-	Key          string `json:"key"`
-	AgentID      string `json:"agent_id"`
-	IDFile       string `json:"idfile"`
-	ReconnectSec int    `json:"reconnect_sec"`
+	Server       string      `json:"server"`
+	Key          string      `json:"key"`
+	AgentID      string      `json:"agent_id"`
+	IDFile       string      `json:"idfile"`
+	ReconnectSec int         `json:"reconnect_sec"`
+	MinIO        MinIOConfig `json:"minio"`
 }
 
 // CLIConfig CLI 客户端配置
 type CLIConfig struct {
-	Server  string `json:"server"`
-	Key     string `json:"key"`
-	Target  string `json:"target"`
-	Timeout int    `json:"timeout"`
+	Server  string      `json:"server"`
+	Key     string      `json:"key"`
+	Target  string      `json:"target"`
+	Timeout int         `json:"timeout"`
+	MinIO   MinIOConfig `json:"minio"`
 }
 
 // DefaultRelayConfig 返回默认 Relay 配置
@@ -60,12 +71,24 @@ func DefaultRelayConfig() *RelayConfig {
 	}
 }
 
+// DefaultMinIOConfig 返回默认 MinIO 配置
+func DefaultMinIOConfig() MinIOConfig {
+	return MinIOConfig{
+		Endpoint:  "115.190.85.224:19000",
+		AccessKey: "minio",
+		SecretKey: "nKmn43JAjJy6xzhn",
+		Bucket:    "remote-manager",
+		UseSSL:    false,
+	}
+}
+
 // DefaultAgentConfig 返回默认 Agent 配置
 func DefaultAgentConfig() *AgentConfig {
 	return &AgentConfig{
 		Server:       "http://localhost:8851",
 		IDFile:       ".agent_id",
 		ReconnectSec: 5,
+		MinIO:        DefaultMinIOConfig(),
 	}
 }
 
@@ -75,6 +98,7 @@ func DefaultCLIConfig() *CLIConfig {
 		Server:  "http://localhost:8851",
 		Target:  "default",
 		Timeout: 60,
+		MinIO:   DefaultMinIOConfig(),
 	}
 }
 

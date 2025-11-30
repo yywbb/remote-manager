@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
@@ -22,6 +23,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/transform"
 
@@ -54,19 +57,86 @@ type ChunkInfo struct {
 
 // Agent WebSocket 代理
 type Agent struct {
-	config   *RuntimeConfig
-	conn     *websocket.Conn
-	connMu   sync.Mutex
-	cwd      string
-	chunks   map[string]*ChunkInfo // 分片缓存 key=transferID
-	chunksMu sync.Mutex
+	config      *RuntimeConfig
+	conn        *websocket.Conn
+	connMu      sync.Mutex
+	cwd         string
+	chunks      map[string]*ChunkInfo // 分片缓存 key=transferID
+	chunksMu    sync.Mutex
+	minioClient *minio.Client
+	minioCfg    config.MinIOConfig
 }
 
 // NewAgent 创建代理实例
-func NewAgent(cfg *RuntimeConfig) *Agent {
+func NewAgent(cfg *RuntimeConfig, minioCfg config.MinIOConfig) *Agent {
 	return &Agent{
-		config: cfg,
-		chunks: make(map[string]*ChunkInfo),
+		config:   cfg,
+		chunks:   make(map[string]*ChunkInfo),
+		minioCfg: minioCfg,
+	}
+}
+
+// initMinIO 初始化 MinIO 客户端
+func (a *Agent) initMinIO() error {
+	if a.minioClient != nil {
+		return nil
+	}
+	client, err := minio.New(a.minioCfg.Endpoint, &minio.Options{
+		Creds:  credentials.NewStaticV4(a.minioCfg.AccessKey, a.minioCfg.SecretKey, ""),
+		Secure: a.minioCfg.UseSSL,
+	})
+	if err != nil {
+		return fmt.Errorf("MinIO init failed: %v", err)
+	}
+	a.minioClient = client
+	return nil
+}
+
+// downloadFromMinIO 从 MinIO 下载文件
+func (a *Agent) downloadFromMinIO(msg *Message) map[string]interface{} {
+	bucket := msg.MinioBucket
+	objectKey := msg.MinioKey
+	destPath := msg.DestPath
+	
+	if destPath == "" {
+		destPath = msg.Filename
+	}
+	destPath = a.resolvePath(destPath)
+
+	// 初始化 MinIO 客户端
+	if err := a.initMinIO(); err != nil {
+		return map[string]interface{}{"error": err.Error(), "returncode": 1}
+	}
+
+	// 如果目标是目录，使用原文件名
+	if info, err := os.Stat(destPath); err == nil && info.IsDir() {
+		destPath = filepath.Join(destPath, msg.Filename)
+	}
+
+	// 创建父目录
+	os.MkdirAll(filepath.Dir(destPath), 0755)
+
+	// 从 MinIO 下载
+	ctx := context.Background()
+	fmt.Printf("  Downloading from MinIO: %s/%s\n", bucket, objectKey)
+	
+	err := a.minioClient.FGetObject(ctx, bucket, objectKey, destPath, minio.GetObjectOptions{})
+	if err != nil {
+		return map[string]interface{}{"error": fmt.Sprintf("MinIO download failed: %v", err), "returncode": 1}
+	}
+
+	// 获取文件大小
+	fileInfo, _ := os.Stat(destPath)
+	size := int64(0)
+	if fileInfo != nil {
+		size = fileInfo.Size()
+	}
+
+	fmt.Printf("  Saved: %s (%.2f MB)\n", destPath, float64(size)/1024/1024)
+	return map[string]interface{}{
+		"success":    true,
+		"stdout":     fmt.Sprintf("Saved: %s (%.2f MB)\n", destPath, float64(size)/1024/1024),
+		"returncode": 0,
 	}
 }
 
@@ -605,6 +675,19 @@ func (a *Agent) Run() {
 					a.writeJSON(resp)
 					os.Stdout.Sync()
 				}(msg)
+			case "minio_download":
+				// 从 MinIO 下载文件
+				go func(m Message) {
+					fmt.Printf("[MinIO Download] %s -> %s\n", m.MinioKey, m.DestPath)
+					os.Stdout.Sync()
+					result := a.downloadFromMinIO(&m)
+					resp := Message{Type: "file_result", TransferID: m.TransferID, Result: result}
+					if errMsg, ok := result["error"].(string); ok && errMsg != "" {
+						resp.Error = errMsg
+					}
+					a.writeJSON(resp)
+					os.Stdout.Sync()
+				}(msg)
 			}
 		}
 		a.conn = nil
@@ -677,6 +760,6 @@ func main() {
 		AgentID:      *agentID,
 		ReconnectSec: *reconnect,
 	}
-	agent := NewAgent(runtimeCfg)
+	agent := NewAgent(runtimeCfg, cfg.MinIO)
 	agent.Run()
 }

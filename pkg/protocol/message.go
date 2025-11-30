@@ -68,6 +68,11 @@ type Message struct {
 	TotalSize   int64 `json:"total_size,omitempty"`   // 文件总大小
 	ChunkSize   int   `json:"chunk_size,omitempty"`   // 分片大小
 
+	// MinIO 文件传输字段
+	MinioBucket string `json:"minio_bucket,omitempty"` // MinIO Bucket
+	MinioKey    string `json:"minio_key,omitempty"`    // MinIO Object Key
+	DestPath    string `json:"dest_path,omitempty"`    // 目标路径
+
 	// Agent 扩展信息
 	Hostname string   `json:"hostname,omitempty"`
 	OS       string   `json:"os,omitempty"`

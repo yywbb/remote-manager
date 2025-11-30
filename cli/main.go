@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
 	"flag"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/credentials"
 
 	"remote-manager/pkg/config"
 	"remote-manager/pkg/crypto"
@@ -26,21 +29,47 @@ import (
 // 使用公共协议定义
 type Message = protocol.Message
 
+// parsePathPair 解析路径对，处理 Windows 驱动器号
+// 格式: local:remote 或 C:\local:D:\remote
+func parsePathPair(s string) []string {
+	parts := strings.Split(s, ":")
+	if len(parts) < 2 {
+		return nil
+	}
+	// Windows 驱动器号处理: 如果某部分是单字母，则与下一部分合并
+	var result []string
+	for i := 0; i < len(parts); i++ {
+		if len(parts[i]) == 1 && i+1 < len(parts) {
+			// 驱动器号，合并
+			result = append(result, parts[i]+":"+parts[i+1])
+			i++
+		} else {
+			result = append(result, parts[i])
+		}
+	}
+	if len(result) != 2 {
+		return nil
+	}
+	return result
+}
+
 // Client 客户端结构
 type Client struct {
-	serverURL string
-	apiKey    string
-	clientKey string
-	targetID  string
-	conn      *websocket.Conn
-	localCwd  string
-	pending   map[string]chan *Message
-	mu        sync.Mutex
-	wsMu      sync.Mutex // websocket 写入锁
+	serverURL   string
+	apiKey      string
+	clientKey   string
+	targetID    string
+	conn        *websocket.Conn
+	localCwd    string
+	pending     map[string]chan *Message
+	mu          sync.Mutex
+	wsMu        sync.Mutex // websocket 写入锁
+	minioClient *minio.Client
+	minioCfg    config.MinIOConfig
 }
 
 // NewClient 创建客户端实例
-func NewClient(serverURL, apiKey, clientKey, targetID string) *Client {
+func NewClient(serverURL, apiKey, clientKey, targetID string, minioCfg config.MinIOConfig) *Client {
 	cwd, _ := os.Getwd()
 	return &Client{
 		serverURL: serverURL,
@@ -49,7 +78,38 @@ func NewClient(serverURL, apiKey, clientKey, targetID string) *Client {
 		targetID:  targetID,
 		localCwd:  cwd,
 		pending:   make(map[string]chan *Message),
+		minioCfg:  minioCfg,
 	}
+}
+
+// initMinIO 初始化 MinIO 客户端
+func (c *Client) initMinIO() error {
+	if c.minioClient != nil {
+		return nil
+	}
+	client, err := minio.New(c.minioCfg.Endpoint, &minio.Options{
+		Creds:  credentials.NewStaticV4(c.minioCfg.AccessKey, c.minioCfg.SecretKey, ""),
+		Secure: c.minioCfg.UseSSL,
+	})
+	if err != nil {
+		return fmt.Errorf("MinIO init failed: %v", err)
+	}
+	c.minioClient = client
+	
+	// 确保 bucket 存在
+	ctx := context.Background()
+	exists, err := client.BucketExists(ctx, c.minioCfg.Bucket)
+	if err != nil {
+		return fmt.Errorf("check bucket failed: %v", err)
+	}
+	if !exists {
+		err = client.MakeBucket(ctx, c.minioCfg.Bucket, minio.MakeBucketOptions{})
+		if err != nil {
+			return fmt.Errorf("create bucket failed: %v", err)
+		}
+		fmt.Printf("Created bucket: %s\n", c.minioCfg.Bucket)
+	}
+	return nil
 }
 
 // Connect 连接到中转服务器
@@ -179,40 +239,51 @@ func (c *Client) ListAgents() error {
 }
 
 // 分片大小常量
-const ChunkSize = 1 * 1024 * 1024 // 1MB per chunk
-const MaxFileSize = 100 * 1024 * 1024 // 100MB max
+const ChunkSize = 5 * 1024 * 1024  // 5MB per chunk
+const MaxFileSize = 500 * 1024 * 1024 // 500MB max (MinIO 支持更大文件)
 
-// Upload 上传文件到远程（支持分片和断点续传）
+// Upload 上传文件到远程（通过 MinIO）
 func (c *Client) Upload(localPath, remotePath string) error {
 	if !filepath.IsAbs(localPath) {
 		localPath = filepath.Join(c.localCwd, localPath)
 	}
-	data, err := os.ReadFile(localPath)
+
+	// 获取文件信息
+	fileInfo, err := os.Stat(localPath)
 	if err != nil {
 		return err
 	}
-
-	// 安全检查：限制文件大小 (100MB)
-	if len(data) > MaxFileSize {
-		return fmt.Errorf("file too large (max 100MB)")
+	if fileInfo.Size() > MaxFileSize {
+		return fmt.Errorf("file too large (max 500MB)")
 	}
 
-	totalSize := len(data)
-	totalChunks := (totalSize + ChunkSize - 1) / ChunkSize
+	// 初始化 MinIO 客户端
+	if err := c.initMinIO(); err != nil {
+		return err
+	}
+
+	// 生成唯一的 Object Key
+	transferID, _ := crypto.GenerateTransferID()
+	objectKey := fmt.Sprintf("transfers/%s/%s", transferID, filepath.Base(localPath))
+
+	// 上传到 MinIO
+	ctx := context.Background()
+	fmt.Printf("Uploading to MinIO: %s (%.2f MB)...\n", filepath.Base(localPath), float64(fileInfo.Size())/1024/1024)
 	
-	// 小文件直接发送（< 1MB）
-	if totalChunks == 1 {
-		return c.uploadSingleFile(localPath, remotePath, data)
+	_, err = c.minioClient.FPutObject(ctx, c.minioCfg.Bucket, objectKey, localPath, minio.PutObjectOptions{
+		ContentType: "application/octet-stream",
+	})
+	if err != nil {
+		return fmt.Errorf("MinIO upload failed: %v", err)
 	}
+	fmt.Println("  MinIO upload complete")
 
-	// 大文件分片上传
-	return c.uploadChunked(localPath, remotePath, data, totalChunks)
+	// 通知 Agent 从 MinIO 下载
+	return c.notifyAgentDownload(transferID, objectKey, remotePath, fileInfo.Size())
 }
 
-// uploadSingleFile 上传小文件（单次传输）
-func (c *Client) uploadSingleFile(localPath, remotePath string, data []byte) error {
-	transferID, _ := crypto.GenerateTransferID()
-
+// notifyAgentDownload 通知 Agent 从 MinIO 下载文件
+func (c *Client) notifyAgentDownload(transferID, objectKey, destPath string, fileSize int64) error {
 	resultCh := make(chan *Message, 1)
 	c.mu.Lock()
 	c.pending[transferID] = resultCh
@@ -223,13 +294,16 @@ func (c *Client) uploadSingleFile(localPath, remotePath string, data []byte) err
 		c.mu.Unlock()
 	}()
 
+	fmt.Println("  Notifying agent to download...")
 	err := c.writeJSON(Message{
-		Type:       "file_to_agent",
-		TransferID: transferID,
-		TargetID:   c.targetID,
-		Filename:   filepath.Base(localPath),
-		Data:       base64.StdEncoding.EncodeToString(data),
-		Cmd:        remotePath,
+		Type:        "minio_download",
+		TransferID:  transferID,
+		TargetID:    c.targetID,
+		MinioBucket: c.minioCfg.Bucket,
+		MinioKey:    objectKey,
+		DestPath:    destPath,
+		Filename:    filepath.Base(objectKey),
+		TotalSize:   fileSize,
 	})
 	if err != nil {
 		return err
@@ -246,112 +320,9 @@ func (c *Client) uploadSingleFile(localPath, remotePath string, data []byte) err
 			}
 		}
 		return nil
-	case <-time.After(120 * time.Second):
-		return fmt.Errorf("upload timeout")
+	case <-time.After(300 * time.Second): // 大文件需要更长超时
+		return fmt.Errorf("download timeout")
 	}
-}
-
-// uploadChunked 分片上传大文件
-func (c *Client) uploadChunked(localPath, remotePath string, data []byte, totalChunks int) error {
-	transferID, _ := crypto.GenerateTransferID()
-	totalSize := int64(len(data))
-	filename := filepath.Base(localPath)
-	
-	fmt.Printf("Uploading in %d chunks (%.2f MB)...\n", totalChunks, float64(totalSize)/1024/1024)
-
-	// 尝试获取已上传的分片（断点续传）
-	startChunk := c.getUploadProgress(transferID)
-	if startChunk > 0 {
-		fmt.Printf("Resuming from chunk %d/%d\n", startChunk+1, totalChunks)
-	}
-
-	for i := startChunk; i < totalChunks; i++ {
-		start := i * ChunkSize
-		end := start + ChunkSize
-		if end > len(data) {
-			end = len(data)
-		}
-		chunkData := data[start:end]
-
-		// 为每个分片创建等待通道
-		chunkResultCh := make(chan *Message, 1)
-		chunkID := fmt.Sprintf("%s-%d", transferID, i)
-		c.mu.Lock()
-		c.pending[chunkID] = chunkResultCh
-		c.mu.Unlock()
-
-		// 发送分片
-		err := c.writeJSON(Message{
-			Type:        "file_chunk",
-			TransferID:  transferID,
-			TargetID:    c.targetID,
-			Filename:    filename,
-			Data:        base64.StdEncoding.EncodeToString(chunkData),
-			Cmd:         remotePath,
-			ChunkIndex:  i,
-			TotalChunks: totalChunks,
-			TotalSize:   totalSize,
-			ChunkSize:   len(chunkData),
-		})
-		if err != nil {
-			c.mu.Lock()
-			delete(c.pending, chunkID)
-			c.mu.Unlock()
-			c.saveUploadProgress(transferID, i) // 保存进度
-			return fmt.Errorf("chunk %d failed: %v", i+1, err)
-		}
-
-		// 等待分片确认
-		select {
-		case result := <-chunkResultCh:
-			c.mu.Lock()
-			delete(c.pending, chunkID)
-			c.mu.Unlock()
-			if result.Error != "" {
-				c.saveUploadProgress(transferID, i)
-				return fmt.Errorf("chunk %d error: %s", i+1, result.Error)
-			}
-		case <-time.After(60 * time.Second):
-			c.mu.Lock()
-			delete(c.pending, chunkID)
-			c.mu.Unlock()
-			c.saveUploadProgress(transferID, i)
-			return fmt.Errorf("chunk %d timeout", i+1)
-		}
-
-		// 显示进度
-		progress := float64(i+1) / float64(totalChunks) * 100
-		fmt.Printf("\r  Progress: %d/%d chunks (%.1f%%)  ", i+1, totalChunks, progress)
-	}
-	fmt.Println()
-
-	// 清理进度文件
-	c.clearUploadProgress(transferID)
-	return nil
-}
-
-// getUploadProgress 获取上传进度（断点续传）
-func (c *Client) getUploadProgress(transferID string) int {
-	progressFile := filepath.Join(c.localCwd, ".upload_progress_"+transferID)
-	data, err := os.ReadFile(progressFile)
-	if err != nil {
-		return 0
-	}
-	var progress int
-	fmt.Sscanf(string(data), "%d", &progress)
-	return progress
-}
-
-// saveUploadProgress 保存上传进度
-func (c *Client) saveUploadProgress(transferID string, chunkIndex int) {
-	progressFile := filepath.Join(c.localCwd, ".upload_progress_"+transferID)
-	os.WriteFile(progressFile, []byte(fmt.Sprintf("%d", chunkIndex)), 0644)
-}
-
-// clearUploadProgress 清理进度文件
-func (c *Client) clearUploadProgress(transferID string) {
-	progressFile := filepath.Join(c.localCwd, ".upload_progress_"+transferID)
-	os.Remove(progressFile)
 }
 
 // Download 从远程下载文件
@@ -468,7 +439,7 @@ func main() {
 		fmt.Println()
 	}
 
-	client := NewClient(*serverURL, *apiKey, clientKey, *targetID)
+	client := NewClient(*serverURL, *apiKey, clientKey, *targetID, cfg.MinIO)
 
 	fmt.Println("Connecting...")
 	if err := client.Connect(); err != nil {
@@ -522,7 +493,7 @@ func main() {
 				}
 			}
 		}()
-		parts := strings.SplitN(*uploadFile, ":", 2)
+		parts := parsePathPair(*uploadFile)
 		if len(parts) != 2 {
 			fmt.Println("Usage: -upload local_path:remote_path")
 			os.Exit(1)
@@ -538,7 +509,7 @@ func main() {
 	// 文件下载模式
 	if *downloadFile != "" {
 		time.Sleep(500 * time.Millisecond)
-		parts := strings.SplitN(*downloadFile, ":", 2)
+		parts := parsePathPair(*downloadFile)
 		if len(parts) != 2 {
 			fmt.Println("Usage: -download remote_path:local_path")
 			os.Exit(1)
