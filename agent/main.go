@@ -26,6 +26,7 @@ import (
 	"golang.org/x/text/encoding/simplifiedchinese"
 	"golang.org/x/text/transform"
 
+	"remote-manager/pkg/archive"
 	"remote-manager/pkg/config"
 	"remote-manager/pkg/crypto"
 	minioutil "remote-manager/pkg/minio"
@@ -64,6 +65,7 @@ type Agent struct {
 	chunksMu    sync.Mutex
 	minioClient *minioutil.Client
 	minioCfg    config.MinIOConfig
+	archiver    *archive.Archiver // 压缩解压工具
 }
 
 // NewAgent 创建代理实例
@@ -72,6 +74,7 @@ func NewAgent(cfg *RuntimeConfig, minioCfg config.MinIOConfig) *Agent {
 		config:   cfg,
 		chunks:   make(map[string]*ChunkInfo),
 		minioCfg: minioCfg,
+		archiver: archive.NewArchiver(),
 	}
 }
 
@@ -438,6 +441,22 @@ func (a *Agent) handleCommand(msg *Message) map[string]interface{} {
 		}
 		return map[string]interface{}{"stderr": "Invalid params\n", "returncode": 1}
 
+	// 解压命令: extract <archive> [dest] [--password=xxx]
+	case strings.HasPrefix(cmdLower, "extract "):
+		return a.handleExtract(cmd, parts)
+
+	// 压缩命令: compress <src> <dest> [--format=zip] [--password=xxx] [--level=5]
+	case strings.HasPrefix(cmdLower, "compress "):
+		return a.handleCompress(cmd, parts)
+
+	// 初始化解压工具
+	case cmdLower == "extract --init" || cmdLower == "compress --init" || cmdLower == "7z --init":
+		return a.initArchiveTool()
+
+	// 检查解压工具状态
+	case cmdLower == "7z --version" || cmdLower == "7z -v":
+		return a.checkArchiveTool()
+
 	default:
 		return a.executeCommand(cmd, msg.Cwd, msg.Timeout)
 	}
@@ -623,6 +642,191 @@ func (a *Agent) sendFile(srcPath, transferID string) map[string]interface{} {
 		return map[string]interface{}{"stderr": fmt.Sprintf("Upload failed: %v\n", err), "returncode": 1}
 	}
 	return map[string]interface{}{"success": true, "stdout": fmt.Sprintf("Uploaded: %s (%d bytes)\n", srcPath, len(data)), "returncode": 0}
+}
+
+// handleExtract 处理解压命令
+// 格式: extract <archive> [dest] [--password=xxx]
+func (a *Agent) handleExtract(cmd string, parts []string) map[string]interface{} {
+	if len(parts) < 2 {
+		return map[string]interface{}{
+			"stderr":     "Usage: extract <archive> [dest] [--password=xxx]\n",
+			"returncode": 1,
+		}
+	}
+
+	archivePath := a.resolvePath(parts[1])
+	destDir := ""
+	password := ""
+
+	// 解析参数
+	for i := 2; i < len(parts); i++ {
+		arg := parts[i]
+		if strings.HasPrefix(arg, "--password=") {
+			password = strings.TrimPrefix(arg, "--password=")
+		} else if strings.HasPrefix(arg, "-p") {
+			password = strings.TrimPrefix(arg, "-p")
+		} else if !strings.HasPrefix(arg, "-") {
+			destDir = a.resolvePath(arg)
+		}
+	}
+
+	// 检查工具是否可用
+	if !a.archiver.IsToolAvailable() {
+		return map[string]interface{}{
+			"stderr":     "7za.exe not found. Run 'extract --init' to download it.\n",
+			"returncode": 1,
+		}
+	}
+
+	fmt.Printf("  Extracting: %s\n", archivePath)
+	result, err := a.archiver.Extract(archivePath, destDir, password)
+	if err != nil {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("Extract failed: %v\n", err),
+			"returncode": 1,
+		}
+	}
+
+	if result.Success {
+		output := result.Output
+		if destDir != "" {
+			output = fmt.Sprintf("Extracted to: %s\n%s", destDir, output)
+		}
+		return map[string]interface{}{
+			"success":    true,
+			"stdout":     output,
+			"returncode": 0,
+		}
+	}
+	return map[string]interface{}{
+		"stderr":     result.Output + result.Error,
+		"returncode": result.ReturnCode,
+	}
+}
+
+// handleCompress 处理压缩命令
+// 格式: compress <src> <dest> [--format=zip] [--password=xxx] [--level=5]
+func (a *Agent) handleCompress(cmd string, parts []string) map[string]interface{} {
+	if len(parts) < 3 {
+		return map[string]interface{}{
+			"stderr":     "Usage: compress <src> <dest> [--format=zip] [--password=xxx] [--level=5]\n",
+			"returncode": 1,
+		}
+	}
+
+	srcPath := a.resolvePath(parts[1])
+	destPath := a.resolvePath(parts[2])
+	format := "zip"
+	password := ""
+	level := 5
+
+	// 解析参数
+	for i := 3; i < len(parts); i++ {
+		arg := parts[i]
+		if strings.HasPrefix(arg, "--format=") {
+			format = strings.TrimPrefix(arg, "--format=")
+		} else if strings.HasPrefix(arg, "-t") {
+			format = strings.TrimPrefix(arg, "-t")
+		} else if strings.HasPrefix(arg, "--password=") {
+			password = strings.TrimPrefix(arg, "--password=")
+		} else if strings.HasPrefix(arg, "-p") {
+			password = strings.TrimPrefix(arg, "-p")
+		} else if strings.HasPrefix(arg, "--level=") {
+			fmt.Sscanf(strings.TrimPrefix(arg, "--level="), "%d", &level)
+		} else if strings.HasPrefix(arg, "-mx") {
+			fmt.Sscanf(strings.TrimPrefix(arg, "-mx"), "%d", &level)
+		}
+	}
+
+	// 检查工具是否可用
+	if !a.archiver.IsToolAvailable() {
+		return map[string]interface{}{
+			"stderr":     "7za.exe not found. Run 'compress --init' to download it.\n",
+			"returncode": 1,
+		}
+	}
+
+	fmt.Printf("  Compressing: %s -> %s\n", srcPath, destPath)
+	result, err := a.archiver.Compress(srcPath, destPath, format, password, level)
+	if err != nil {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("Compress failed: %v\n", err),
+			"returncode": 1,
+		}
+	}
+
+	if result.Success {
+		return map[string]interface{}{
+			"success":    true,
+			"stdout":     result.Output,
+			"returncode": 0,
+		}
+	}
+	return map[string]interface{}{
+		"stderr":     result.Output + result.Error,
+		"returncode": result.ReturnCode,
+	}
+}
+
+// initArchiveTool 初始化解压工具（从 MinIO 下载 7za.exe）
+func (a *Agent) initArchiveTool() map[string]interface{} {
+	// 先检查本地是否已存在
+	if a.archiver.IsToolAvailable() {
+		version, _ := a.archiver.GetToolVersion()
+		return map[string]interface{}{
+			"success":    true,
+			"stdout":     fmt.Sprintf("7za.exe already available.\nVersion: %s\nPath: %s\n", version, archive.GetToolPath()),
+			"returncode": 0,
+		}
+	}
+
+	// 初始化 MinIO 客户端
+	if err := a.initMinIO(); err != nil {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("MinIO init failed: %v\nPlease manually place 7za.exe in: %s\n", err, archive.GetToolDir()),
+			"returncode": 1,
+		}
+	}
+
+	// 从 MinIO 下载
+	ctx := context.Background()
+	if err := a.archiver.EnsureTool(ctx, a.minioClient); err != nil {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("Download 7za.exe failed: %v\n", err),
+			"returncode": 1,
+		}
+	}
+
+	version, _ := a.archiver.GetToolVersion()
+	return map[string]interface{}{
+		"success":    true,
+		"stdout":     fmt.Sprintf("7za.exe downloaded successfully.\nVersion: %s\nPath: %s\n", version, archive.GetToolPath()),
+		"returncode": 0,
+	}
+}
+
+// checkArchiveTool 检查解压工具状态
+func (a *Agent) checkArchiveTool() map[string]interface{} {
+	if !a.archiver.IsToolAvailable() {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("7za.exe not found.\nExpected path: %s\nRun 'extract --init' to download.\n", archive.GetToolPath()),
+			"returncode": 1,
+		}
+	}
+
+	version, err := a.archiver.GetToolVersion()
+	if err != nil {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("Failed to get version: %v\n", err),
+			"returncode": 1,
+		}
+	}
+
+	return map[string]interface{}{
+		"success":    true,
+		"stdout":     fmt.Sprintf("7-Zip (7za) is available.\nVersion: %s\nPath: %s\nSupported formats: %v\n", version, archive.GetToolPath(), archive.GetSupportedFormats()),
+		"returncode": 0,
+	}
 }
 
 // connect 连接到中转服务器

@@ -559,6 +559,16 @@ func printHelp() {
 	fmt.Println("  target <id>            - Switch target agent")
 	fmt.Println("  help                   - Show help")
 	fmt.Println("  exit                   - Exit")
+	fmt.Println()
+	fmt.Println("Archive Commands (7-Zip):")
+	fmt.Println("  extract <archive> [dest] [--password=xxx]")
+	fmt.Println("                         - Extract archive file")
+	fmt.Println("  compress <src> <dest> [--format=zip] [--password=xxx] [--level=5]")
+	fmt.Println("                         - Compress file/directory")
+	fmt.Println("  7z --init              - Download 7za.exe to agent")
+	fmt.Println("  7z --version           - Check 7za.exe status")
+	fmt.Println()
+	fmt.Println("Supported formats: zip, 7z, tar, gzip, bzip2, xz")
 }
 
 func main() {

@@ -9,7 +9,8 @@
 - **Web 管理界面** - 现代化深色主题 UI
 - **监控指标** - Prometheus 格式指标输出
 - **命令历史** - 完整的执行记录和审计日志
-- **文件传输** - 双向文件上传/下载
+- **文件传输** - 双向文件上传/下载（通过 MinIO）
+- **压缩解压** - 集成 7-Zip，支持多种压缩格式，兼容所有 Windows 版本
 
 ## 架构
 
@@ -37,7 +38,9 @@ remote-manager/
     ├── logger/     # 结构化日志
     ├── metrics/    # 监控指标
     ├── agent/      # Agent 管理
-    └── history/    # 历史记录
+    ├── history/    # 历史记录
+    ├── minio/      # MinIO 文件传输
+    └── archive/    # 压缩解压工具（7-Zip）
 ```
 
 ## 快速开始
@@ -258,12 +261,79 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 | `help` | 显示帮助 |
 | `exit` | 退出 |
 
+### 压缩解压命令
+
+| 命令 | 说明 |
+|------|------|
+| `extract <archive> [dest]` | 解压文件 |
+| `extract <archive> [dest] --password=xxx` | 解压加密文件 |
+| `compress <src> <dest>` | 压缩文件/目录（默认 zip 格式） |
+| `compress <src> <dest> --format=7z` | 指定压缩格式 |
+| `compress <src> <dest> --password=xxx` | 创建加密压缩包 |
+| `compress <src> <dest> --level=9` | 指定压缩级别（0-9） |
+| `7z --init` | 初始化解压工具（下载 7za.exe） |
+| `7z --version` | 检查解压工具状态 |
+
+**支持的压缩格式**: zip, 7z, tar, gzip, bzip2, xz
+
+## 压缩解压功能
+
+集成 7-Zip 命令行工具 (7za.exe)，解决不同 Windows 版本的兼容性问题。
+
+### 初始化
+
+首次使用压缩解压功能时，需要初始化工具：
+
+```bash
+# 在 CLI 中执行
+7z --init
+```
+
+这会从 MinIO 下载 7za.exe 到 Agent 的 `tools/` 目录。
+
+也可以手动将 7za.exe 放到 Agent 可执行文件所在目录的 `tools/` 子目录中。
+
+### 使用示例
+
+```bash
+# 解压 zip 文件到当前目录
+extract archive.zip
+
+# 解压到指定目录
+extract archive.zip D:\target\dir
+
+# 解压加密的压缩包
+extract secret.7z --password=mypassword
+
+# 压缩目录为 zip
+compress D:\mydir backup.zip
+
+# 压缩为 7z 格式，最高压缩率
+compress D:\mydir backup --format=7z --level=9
+
+# 创建加密压缩包
+compress D:\mydir secret.zip --password=mypassword
+```
+
+### 工具存储位置
+
+- **路径**: `<Agent目录>/tools/7za.exe`
+- **来源**: 可从 MinIO 自动下载，或手动放置
+- **MinIO Key**: `tools/7za.exe`
+
+### 优势
+
+- 兼容所有 Windows 版本（包括 XP）
+- 支持多种压缩格式
+- 无需系统安装 7-Zip
+- 单文件便携版，约 1MB
+
 ## 安全说明
 
 1. **API Key** - 首次连接时使用，用于注册公钥
 2. **公钥认证** - 注册后自动使用公钥认证
 3. **密钥生成** - 使用 `crypto/rand` 密码学安全随机数
-4. **文件限制** - 单文件最大 100MB
+4. **文件限制** - 单文件最大 500MB（通过 MinIO 传输）
 
 ## 数据文件
 
