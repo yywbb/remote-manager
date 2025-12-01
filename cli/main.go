@@ -51,19 +51,117 @@ func parsePathPair(s string) []string {
 	return result
 }
 
+// 需要审计的危险命令列表
+var dangerousCommands = map[string]bool{
+	"rm": true, "del": true, "rmdir": true, "rd": true,
+	"mv": true, "move": true, "ren": true, "rename": true,
+	"cp": true, "copy": true, "xcopy": true,
+	"cat": true, "type": true, "more": true,
+	"echo": true, "touch": true,
+	"chmod": true, "chown": true,
+	"format": true, "fdisk": true,
+	"shutdown": true, "reboot": true,
+	"kill": true, "taskkill": true,
+}
+
+// isPathInBaseDir 检查路径是否在基础目录内
+func isPathInBaseDir(path, baseDir string) bool {
+	if baseDir == "" {
+		return true // 未设置基础目录，跳过检查
+	}
+	// 标准化路径
+	path = strings.ToLower(strings.ReplaceAll(path, "\\", "/"))
+	baseDir = strings.ToLower(strings.ReplaceAll(baseDir, "\\", "/"))
+	
+	// 检查是否以基础目录开头
+	if !strings.HasPrefix(path, baseDir) {
+		return false
+	}
+	return true
+}
+
+// extractPathsFromCommand 从命令中提取路径
+func extractPathsFromCommand(cmd string) []string {
+	parts := strings.Fields(cmd)
+	if len(parts) < 2 {
+		return nil
+	}
+	// 跳过第一个部分（命令本身）
+	return parts[1:]
+}
+
+// needsConfirmation 检查命令是否需要确认
+func (c *Client) needsConfirmation(cmd string) (bool, string) {
+	if c.agentBaseDir == "" {
+		return false, ""
+	}
+	
+	parts := strings.Fields(cmd)
+	if len(parts) == 0 {
+		return false, ""
+	}
+	
+	cmdName := strings.ToLower(parts[0])
+	
+	// 检查是否是危险命令
+	if !dangerousCommands[cmdName] {
+		return false, ""
+	}
+	
+	// 提取路径参数并检查
+	paths := extractPathsFromCommand(cmd)
+	for _, p := range paths {
+		// 跳过命令选项（以 - 开头）
+		if strings.HasPrefix(p, "-") {
+			continue
+		}
+		
+		// 解析路径（相对于远程当前目录）
+		fullPath := p
+		if !filepath.IsAbs(p) && c.remoteCwd != "" {
+			fullPath = filepath.Join(c.remoteCwd, p)
+		}
+		
+		if !isPathInBaseDir(fullPath, c.agentBaseDir) {
+			return true, fmt.Sprintf("路径 '%s' 超出 Agent 安全目录 '%s'", fullPath, c.agentBaseDir)
+		}
+	}
+	
+	return false, ""
+}
+
+// confirmAction 请求用户确认
+func (c *Client) confirmAction(reason string) bool {
+	fmt.Printf("\n⚠️  安全警告: %s\n", reason)
+	fmt.Print("确认执行? (y/N): ")
+	
+	if c.scanner == nil {
+		c.scanner = bufio.NewScanner(os.Stdin)
+	}
+	
+	if c.scanner.Scan() {
+		input := strings.TrimSpace(strings.ToLower(c.scanner.Text()))
+		return input == "y" || input == "yes"
+	}
+	return false
+}
+
 // Client 客户端结构
 type Client struct {
-	serverURL   string
-	apiKey      string
-	clientKey   string
-	targetID    string
-	conn        *websocket.Conn
-	localCwd    string
-	pending     map[string]chan *Message
-	mu          sync.Mutex
-	wsMu        sync.Mutex // websocket 写入锁
-	minioClient *minioutil.Client
-	minioCfg    config.MinIOConfig
+	serverURL    string
+	apiKey       string
+	clientKey    string
+	targetID     string
+	conn         *websocket.Conn
+	localCwd     string
+	remoteCwd    string // 远程当前目录
+	agentBaseDir string // Agent 安装目录（安全边界）
+	pending      map[string]chan *Message
+	mu           sync.Mutex
+	wsMu         sync.Mutex // websocket 写入锁
+	minioClient  *minioutil.Client
+	minioCfg     config.MinIOConfig
+	scanner      *bufio.Scanner // 用于用户输入确认
 }
 
 // NewClient 创建客户端实例
@@ -613,10 +711,23 @@ func main() {
 		return
 	}
 
+	// 获取 Agent 工作目录作为安全边界
+	time.Sleep(500 * time.Millisecond)
+	result, err := client.Execute("pwd", 10)
+	if err == nil && result.Result != nil {
+		if stdout, ok := result.Result["stdout"].(string); ok {
+			client.agentBaseDir = strings.TrimSpace(stdout)
+			client.remoteCwd = client.agentBaseDir
+		}
+	}
+
 	fmt.Println("============================================================")
 	fmt.Println("  Remote CLI")
 	fmt.Printf("  Server: %s\n", *serverURL)
 	fmt.Printf("  Target: %s\n", client.targetID)
+	if client.agentBaseDir != "" {
+		fmt.Printf("  Safe Dir: %s\n", client.agentBaseDir)
+	}
 	fmt.Println("============================================================")
 	fmt.Println("  Type 'help' for commands")
 	fmt.Println("============================================================")
@@ -641,6 +752,7 @@ func main() {
 	}()
 
 	scanner := bufio.NewScanner(os.Stdin)
+	client.scanner = scanner
 	for {
 		fmt.Printf("[%s]> ", client.targetID)
 		if !scanner.Scan() {
@@ -704,6 +816,16 @@ func main() {
 			}
 		case "upload":
 			if len(parts) >= 3 {
+				remotePath := parts[2]
+				if !filepath.IsAbs(remotePath) && client.remoteCwd != "" {
+					remotePath = filepath.Join(client.remoteCwd, remotePath)
+				}
+				if !isPathInBaseDir(remotePath, client.agentBaseDir) {
+					if !client.confirmAction(fmt.Sprintf("上传目标 '%s' 超出安全目录 '%s'", remotePath, client.agentBaseDir)) {
+						fmt.Println("已取消")
+						continue
+					}
+				}
 				fmt.Println("Uploading...")
 				if err := client.Upload(parts[1], parts[2]); err != nil {
 					fmt.Printf("Error: %v\n", err)
@@ -713,6 +835,16 @@ func main() {
 			}
 		case "download":
 			if len(parts) >= 3 {
+				remotePath := parts[1]
+				if !filepath.IsAbs(remotePath) && client.remoteCwd != "" {
+					remotePath = filepath.Join(client.remoteCwd, remotePath)
+				}
+				if !isPathInBaseDir(remotePath, client.agentBaseDir) {
+					if !client.confirmAction(fmt.Sprintf("下载源 '%s' 超出安全目录 '%s'", remotePath, client.agentBaseDir)) {
+						fmt.Println("已取消")
+						continue
+					}
+				}
 				fmt.Println("Downloading...")
 				if err := client.Download(parts[1], parts[2]); err != nil {
 					fmt.Printf("Error: %v\n", err)
@@ -730,6 +862,14 @@ func main() {
 				fmt.Println("Usage: update <agent_binary_path>")
 			}
 		default:
+			// 安全审计：检查命令是否涉及安全目录外的操作
+			if needConfirm, reason := client.needsConfirmation(line); needConfirm {
+				if !client.confirmAction(reason) {
+					fmt.Println("已取消")
+					continue
+				}
+			}
+			
 			result, err := client.Execute(line, 60)
 			if err != nil {
 				fmt.Printf("Error: %v\n", err)
@@ -748,6 +888,19 @@ func main() {
 				}
 				if rc, ok := result.Result["returncode"].(float64); ok && rc != 0 {
 					fmt.Printf("[exit: %d]\n", int(rc))
+				}
+			}
+			
+			// 跟踪 cd 命令更新远程当前目录
+			if strings.HasPrefix(strings.ToLower(line), "cd ") && result.Result != nil {
+				if rc, ok := result.Result["returncode"].(float64); ok && rc == 0 {
+					// 获取新的工作目录
+					pwdResult, _ := client.Execute("pwd", 5)
+					if pwdResult != nil && pwdResult.Result != nil {
+						if stdout, ok := pwdResult.Result["stdout"].(string); ok {
+							client.remoteCwd = strings.TrimSpace(stdout)
+						}
+					}
 				}
 			}
 		}
