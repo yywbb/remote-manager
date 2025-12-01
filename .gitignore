@@ -30,6 +30,10 @@ agent/workspace/
 *.log
 relay/relay.log
 
+# 工作目录（操作临时文件）
+.workspace/
+*.zip
+
 # 部署敏感信息
 deploy/SERVER_INFO.md
 deploy/users.json
