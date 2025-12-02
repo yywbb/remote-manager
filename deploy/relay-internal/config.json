@@ -1,0 +1,5 @@
+{
+  "port": 8852,
+  "api_key": "internal-api-key-12345",
+  "log_level": "info"
+}
