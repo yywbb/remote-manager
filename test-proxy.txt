@@ -1,0 +1,2 @@
+﻿proxy jump-agent-A http://127.0.0.1:8852 target-agent-B echo Hello
+exit
