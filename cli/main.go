@@ -72,7 +72,7 @@ func isPathInBaseDir(path, baseDir string) bool {
 	// 标准化路径
 	path = strings.ToLower(strings.ReplaceAll(path, "\\", "/"))
 	baseDir = strings.ToLower(strings.ReplaceAll(baseDir, "\\", "/"))
-	
+
 	// 检查是否以基础目录开头
 	if !strings.HasPrefix(path, baseDir) {
 		return false
@@ -95,19 +95,19 @@ func (c *Client) needsConfirmation(cmd string) (bool, string) {
 	if c.agentBaseDir == "" {
 		return false, ""
 	}
-	
+
 	parts := strings.Fields(cmd)
 	if len(parts) == 0 {
 		return false, ""
 	}
-	
+
 	cmdName := strings.ToLower(parts[0])
-	
+
 	// 检查是否是危险命令
 	if !dangerousCommands[cmdName] {
 		return false, ""
 	}
-	
+
 	// 提取路径参数并检查
 	paths := extractPathsFromCommand(cmd)
 	for _, p := range paths {
@@ -115,18 +115,18 @@ func (c *Client) needsConfirmation(cmd string) (bool, string) {
 		if strings.HasPrefix(p, "-") {
 			continue
 		}
-		
+
 		// 解析路径（相对于远程当前目录）
 		fullPath := p
 		if !filepath.IsAbs(p) && c.remoteCwd != "" {
 			fullPath = filepath.Join(c.remoteCwd, p)
 		}
-		
+
 		if !isPathInBaseDir(fullPath, c.agentBaseDir) {
 			return true, fmt.Sprintf("路径 '%s' 超出 Agent 安全目录 '%s'", fullPath, c.agentBaseDir)
 		}
 	}
-	
+
 	return false, ""
 }
 
@@ -134,11 +134,11 @@ func (c *Client) needsConfirmation(cmd string) (bool, string) {
 func (c *Client) confirmAction(reason string) bool {
 	fmt.Printf("\n⚠️  安全警告: %s\n", reason)
 	fmt.Print("确认执行? (y/N): ")
-	
+
 	if c.scanner == nil {
 		c.scanner = bufio.NewScanner(os.Stdin)
 	}
-	
+
 	if c.scanner.Scan() {
 		input := strings.TrimSpace(strings.ToLower(c.scanner.Text()))
 		return input == "y" || input == "yes"
@@ -162,6 +162,12 @@ type Client struct {
 	minioClient  *minioutil.Client
 	minioCfg     config.MinIOConfig
 	scanner      *bufio.Scanner // 用于用户输入确认
+	// 代理链路设置
+	proxyEnabled bool   // 是否启用代理模式
+	proxyJump    string // 跳板机 Agent ID
+	proxyServer  string // 目标 Relay 服务器地址
+	proxyTarget  string // 目标 Agent ID
+	proxyKey     string // 目标服务器认证密钥
 }
 
 // NewClient 创建客户端实例
@@ -312,13 +318,184 @@ func (c *Client) Execute(cmd string, timeout int) (*Message, error) {
 	}
 }
 
+// ProxyExecute 通过跳板机代理执行远程命令
+// jumpAgentID: 跳板机 Agent ID
+// proxyServer: 目标 Relay 服务器地址
+// proxyTarget: 目标 Agent ID
+func (c *Client) ProxyExecute(cmd string, timeout int, jumpAgentID, proxyServer, proxyTarget, proxyKey string) (*Message, error) {
+	cmdID, _ := crypto.GenerateCmdID()
+
+	resultCh := make(chan *Message, 1)
+	c.mu.Lock()
+	c.pending[cmdID] = resultCh
+	c.mu.Unlock()
+
+	defer func() {
+		c.mu.Lock()
+		delete(c.pending, cmdID)
+		c.mu.Unlock()
+	}()
+
+	err := c.writeJSON(Message{
+		Type:        "proxy_exec",
+		CmdID:       cmdID,
+		Cmd:         cmd,
+		TargetID:    jumpAgentID, // 跳板机
+		ProxyServer: proxyServer,
+		ProxyTarget: proxyTarget,
+		ProxyKey:    proxyKey,
+		Timeout:     timeout,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	select {
+	case result := <-resultCh:
+		return result, nil
+	case <-time.After(time.Duration(timeout+15) * time.Second):
+		return nil, fmt.Errorf("proxy timeout")
+	}
+}
+
 // ListAgents 列出在线 Agent
 func (c *Client) ListAgents() error {
 	return c.writeJSON(Message{Type: "list_agents"})
 }
 
+// ProxyUpload 通过代理上传文件
+func (c *Client) ProxyUpload(localPath, remotePath string, jumpAgentID, proxyServer, proxyTarget string) error {
+	if !filepath.IsAbs(localPath) {
+		localPath = filepath.Join(c.localCwd, localPath)
+	}
+
+	fileInfo, err := os.Stat(localPath)
+	if err != nil {
+		return err
+	}
+	if fileInfo.Size() > 100*1024*1024 {
+		return fmt.Errorf("file too large for proxy transfer (max 100MB)")
+	}
+
+	// 初始化 MinIO
+	if err := c.initMinIO(); err != nil {
+		return err
+	}
+
+	transferID, _ := crypto.GenerateTransferID()
+	objectKey := fmt.Sprintf("proxy-uploads/%s/%s", transferID, filepath.Base(localPath))
+
+	// 1. 上传到 MinIO
+	ctx := context.Background()
+	fmt.Printf("Uploading to MinIO: %s (%.2f MB)\n", filepath.Base(localPath), float64(fileInfo.Size())/1024/1024)
+	if err := c.minioClient.UploadFile(ctx, localPath, objectKey, true); err != nil {
+		return fmt.Errorf("MinIO upload failed: %v", err)
+	}
+
+	// 2. 通知跳板机 Agent 进行代理传输
+	resultCh := make(chan *Message, 1)
+	c.mu.Lock()
+	c.pending[transferID] = resultCh
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.pending, transferID)
+		c.mu.Unlock()
+	}()
+
+	fmt.Printf("Proxy transfer: %s -> %s -> %s\n", jumpAgentID, proxyServer, proxyTarget)
+	err = c.writeJSON(Message{
+		Type:        "proxy_upload",
+		TransferID:  transferID,
+		TargetID:    jumpAgentID,
+		Filename:    filepath.Base(localPath),
+		DestPath:    remotePath,
+		ProxyServer: proxyServer,
+		ProxyTarget: proxyTarget,
+		MinioBucket: c.minioCfg.Bucket,
+		MinioKey:    objectKey,
+	})
+	if err != nil {
+		return err
+	}
+
+	select {
+	case result := <-resultCh:
+		if result.Error != "" {
+			return fmt.Errorf(result.Error)
+		}
+		fmt.Printf("Proxy upload complete: %s\n", remotePath)
+		return nil
+	case <-time.After(5 * time.Minute):
+		return fmt.Errorf("proxy upload timeout")
+	}
+}
+
+// ProxyDownload 通过代理下载文件
+func (c *Client) ProxyDownload(remotePath, localPath string, jumpAgentID, proxyServer, proxyTarget string) error {
+	if !filepath.IsAbs(localPath) {
+		localPath = filepath.Join(c.localCwd, localPath)
+	}
+
+	// 初始化 MinIO
+	if err := c.initMinIO(); err != nil {
+		return err
+	}
+
+	transferID, _ := crypto.GenerateTransferID()
+
+	resultCh := make(chan *Message, 1)
+	c.mu.Lock()
+	c.pending[transferID] = resultCh
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		delete(c.pending, transferID)
+		c.mu.Unlock()
+	}()
+
+	fmt.Printf("Proxy download: %s <- %s <- %s\n", jumpAgentID, proxyServer, proxyTarget)
+	err := c.writeJSON(Message{
+		Type:        "proxy_download",
+		TransferID:  transferID,
+		TargetID:    jumpAgentID,
+		Filename:    remotePath,
+		ProxyServer: proxyServer,
+		ProxyTarget: proxyTarget,
+	})
+	if err != nil {
+		return err
+	}
+
+	// 等待跳板机完成下载并上传到 MinIO
+	var result *Message
+	select {
+	case result = <-resultCh:
+		if result.Error != "" {
+			return fmt.Errorf(result.Error)
+		}
+	case <-time.After(5 * time.Minute):
+		return fmt.Errorf("proxy download timeout")
+	}
+
+	// 从 MinIO 下载
+	minioKey, ok := result.Result["minio_key"].(string)
+	if !ok || minioKey == "" {
+		return fmt.Errorf("no MinIO key in response")
+	}
+
+	ctx := context.Background()
+	fmt.Printf("Downloading from MinIO: %s\n", minioKey)
+	if err := c.minioClient.DownloadFile(ctx, minioKey, localPath, true); err != nil {
+		return fmt.Errorf("MinIO download failed: %v", err)
+	}
+
+	fmt.Printf("Proxy download complete: %s\n", localPath)
+	return nil
+}
+
 // 分片大小常量
-const ChunkSize = 5 * 1024 * 1024  // 5MB per chunk
+const ChunkSize = 5 * 1024 * 1024     // 5MB per chunk
 const MaxFileSize = 500 * 1024 * 1024 // 500MB max (MinIO 支持更大文件)
 
 // Upload 上传文件到远程（通过 MinIO）
@@ -348,7 +525,7 @@ func (c *Client) Upload(localPath, remotePath string) error {
 	// 上传到 MinIO（带进度条）
 	ctx := context.Background()
 	fmt.Printf("Uploading: %s (%.2f MB)\n", filepath.Base(localPath), float64(fileInfo.Size())/1024/1024)
-	
+
 	err = c.minioClient.UploadFile(ctx, localPath, objectKey, true)
 	if err != nil {
 		return fmt.Errorf("MinIO upload failed: %v", err)
@@ -560,6 +737,17 @@ func printHelp() {
 	fmt.Println("  help                   - Show help")
 	fmt.Println("  exit                   - Exit")
 	fmt.Println()
+	fmt.Println("Proxy Commands (Multi-hop):")
+	fmt.Println("  proxy <jump> <server> <target> <command>")
+	fmt.Println("                         - Execute command via proxy chain")
+	fmt.Println("  proxy-upload <jump> <server> <target> <local> <remote>")
+	fmt.Println("                         - Upload file via proxy (max 100MB)")
+	fmt.Println("  proxy-download <jump> <server> <target> <remote> <local>")
+	fmt.Println("                         - Download file via proxy")
+	fmt.Println("  proxy-set <jump> <server> <target>")
+	fmt.Println("                         - Set default proxy chain")
+	fmt.Println("  proxy-clear            - Clear proxy settings")
+	fmt.Println()
 	fmt.Println("Archive Commands (7-Zip):")
 	fmt.Println("  extract <archive> [dest] [--password=xxx]")
 	fmt.Println("                         - Extract archive file")
@@ -723,7 +911,7 @@ func main() {
 
 	// 获取 Agent 工作目录作为安全边界
 	time.Sleep(500 * time.Millisecond)
-	result, err := client.Execute("pwd", 10)
+	result, err := client.Execute("cd", 10) // Windows 用 cd，Linux 用 pwd
 	if err == nil && result.Result != nil {
 		if stdout, ok := result.Result["stdout"].(string); ok {
 			client.agentBaseDir = strings.TrimSpace(stdout)
@@ -871,6 +1059,81 @@ func main() {
 			} else {
 				fmt.Println("Usage: update <agent_binary_path>")
 			}
+		case "proxy":
+			// proxy <jump> <server> <target> <command...>
+			if len(parts) >= 5 {
+				jumpAgent := parts[1]
+				proxyServer := parts[2]
+				proxyTarget := parts[3]
+				proxyCmd := strings.Join(parts[4:], " ")
+				fmt.Printf("Proxy: %s -> %s -> %s\n", jumpAgent, proxyServer, proxyTarget)
+				result, err := client.ProxyExecute(proxyCmd, 60, jumpAgent, proxyServer, proxyTarget, "")
+				if err != nil {
+					fmt.Printf("Error: %v\n", err)
+					continue
+				}
+				if result.Error != "" {
+					fmt.Printf("Error: %s\n", result.Error)
+					continue
+				}
+				if result.Result != nil {
+					if stdout, ok := result.Result["stdout"].(string); ok && stdout != "" {
+						fmt.Print(stdout)
+					}
+					if stderr, ok := result.Result["stderr"].(string); ok && stderr != "" {
+						fmt.Printf("[stderr] %s", stderr)
+					}
+				}
+			} else {
+				fmt.Println("Usage: proxy <jump_agent> <target_server> <target_agent> <command>")
+			}
+		case "proxy-upload":
+			// proxy-upload <jump> <server> <target> <local> <remote>
+			if len(parts) >= 6 {
+				jumpAgent := parts[1]
+				proxyServer := parts[2]
+				proxyTarget := parts[3]
+				localPath := parts[4]
+				remotePath := parts[5]
+				fmt.Println("Proxy uploading...")
+				if err := client.ProxyUpload(localPath, remotePath, jumpAgent, proxyServer, proxyTarget); err != nil {
+					fmt.Printf("Error: %v\n", err)
+				}
+			} else {
+				fmt.Println("Usage: proxy-upload <jump_agent> <target_server> <target_agent> <local_file> <remote_path>")
+			}
+		case "proxy-download":
+			// proxy-download <jump> <server> <target> <remote> <local>
+			if len(parts) >= 6 {
+				jumpAgent := parts[1]
+				proxyServer := parts[2]
+				proxyTarget := parts[3]
+				remotePath := parts[4]
+				localPath := parts[5]
+				fmt.Println("Proxy downloading...")
+				if err := client.ProxyDownload(remotePath, localPath, jumpAgent, proxyServer, proxyTarget); err != nil {
+					fmt.Printf("Error: %v\n", err)
+				}
+			} else {
+				fmt.Println("Usage: proxy-download <jump_agent> <target_server> <target_agent> <remote_file> <local_path>")
+			}
+		case "proxy-set":
+			// proxy-set <jump> <server> <target>
+			if len(parts) >= 4 {
+				client.proxyJump = parts[1]
+				client.proxyServer = parts[2]
+				client.proxyTarget = parts[3]
+				client.proxyEnabled = true
+				fmt.Printf("Proxy chain set: %s -> %s -> %s\n", client.proxyJump, client.proxyServer, client.proxyTarget)
+			} else {
+				fmt.Println("Usage: proxy-set <jump_agent> <target_server> <target_agent>")
+			}
+		case "proxy-clear":
+			client.proxyEnabled = false
+			client.proxyJump = ""
+			client.proxyServer = ""
+			client.proxyTarget = ""
+			fmt.Println("Proxy settings cleared")
 		default:
 			// 安全审计：检查命令是否涉及安全目录外的操作
 			if needConfirm, reason := client.needsConfirmation(line); needConfirm {
@@ -879,8 +1142,17 @@ func main() {
 					continue
 				}
 			}
-			
-			result, err := client.Execute(line, 60)
+
+			var result *Message
+			var err error
+
+			// 如果启用了代理模式，使用代理执行
+			if client.proxyEnabled {
+				result, err = client.ProxyExecute(line, 60, client.proxyJump, client.proxyServer, client.proxyTarget, client.proxyKey)
+			} else {
+				result, err = client.Execute(line, 60)
+			}
+
 			if err != nil {
 				fmt.Printf("Error: %v\n", err)
 				continue
@@ -900,12 +1172,12 @@ func main() {
 					fmt.Printf("[exit: %d]\n", int(rc))
 				}
 			}
-			
-			// 跟踪 cd 命令更新远程当前目录
-			if strings.HasPrefix(strings.ToLower(line), "cd ") && result.Result != nil {
+
+			// 跟踪 cd 命令更新远程当前目录（仅非代理模式）
+			if !client.proxyEnabled && strings.HasPrefix(strings.ToLower(line), "cd ") && result.Result != nil {
 				if rc, ok := result.Result["returncode"].(float64); ok && rc == 0 {
 					// 获取新的工作目录
-					pwdResult, _ := client.Execute("pwd", 5)
+					pwdResult, _ := client.Execute("cd", 5)
 					if pwdResult != nil && pwdResult.Result != nil {
 						if stdout, ok := pwdResult.Result["stdout"].(string); ok {
 							client.remoteCwd = strings.TrimSpace(stdout)

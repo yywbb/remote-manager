@@ -307,6 +307,9 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 		switch msg.Type {
 		case "exec":
 			go s.handleExec(conn, &msg)
+		case "proxy_exec":
+			// 代理执行：通过跳板机 Agent 转发命令到目标 Agent
+			go s.handleProxyExec(conn, &msg)
 		case "batch_exec":
 			go s.handleBatchExec(conn, &msg)
 		case "list_agents":
@@ -378,6 +381,12 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 		case "agent_update":
 			// Agent 更新指令转发给 Agent
 			go s.handleMinIOTransfer(conn, &msg, "agent_update")
+		case "proxy_upload":
+			// 代理上传：转发给跳板机 Agent 处理
+			go s.handleProxyFileTransfer(conn, &msg, "proxy_upload")
+		case "proxy_download":
+			// 代理下载：转发给跳板机 Agent 处理
+			go s.handleProxyFileTransfer(conn, &msg, "proxy_download")
 		case "file_download":
 			s.mu.RLock()
 			file, ok := s.files[msg.TransferID]
@@ -519,6 +528,170 @@ func (s *RelayServer) handleExec(clientConn *websocket.Conn, msg *Message) {
 			Error:     "Timeout",
 		})
 		clientConn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Error: "Timeout"})
+	}
+}
+
+// handleProxyExec 处理代理执行请求
+// 客户端发送 proxy_exec 消息，Relay 转发给跳板机 Agent，Agent 再转发到目标 Agent
+func (s *RelayServer) handleProxyExec(clientConn *websocket.Conn, msg *Message) {
+	startTime := time.Now()
+	s.metrics.CommandsTotal.Inc()
+
+	// 跳板机 Agent ID（第一跳）
+	jumpAgentID := msg.TargetID
+	if jumpAgentID == "" {
+		jumpAgentID = "default"
+	}
+
+	s.log.Info("Proxy exec request", map[string]interface{}{
+		"jump_agent":   jumpAgentID,
+		"proxy_target": msg.ProxyTarget,
+		"proxy_server": msg.ProxyServer,
+		"command":      msg.Cmd,
+	})
+
+	s.mu.RLock()
+	agentConn, ok := s.agents[jumpAgentID]
+	s.mu.RUnlock()
+
+	if !ok {
+		s.metrics.CommandsFailed.Inc()
+		clientConn.WriteJSON(Message{
+			Type:  "result",
+			CmdID: msg.CmdID,
+			Error: fmt.Sprintf("Jump agent '%s' not connected", jumpAgentID),
+		})
+		return
+	}
+
+	resultCh := make(chan *Message, 1)
+	s.mu.Lock()
+	s.pending[msg.CmdID] = resultCh
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, msg.CmdID)
+		s.mu.Unlock()
+	}()
+
+	// 转发代理执行请求给跳板机 Agent
+	proxyMsg := Message{
+		Type:        "proxy_exec",
+		CmdID:       msg.CmdID,
+		Cmd:         msg.Cmd,
+		Cwd:         msg.Cwd,
+		Timeout:     msg.Timeout,
+		ProxyTarget: msg.ProxyTarget,
+		ProxyServer: msg.ProxyServer,
+		ProxyKey:    msg.ProxyKey,
+	}
+
+	if err := agentConn.WriteJSON(proxyMsg); err != nil {
+		s.metrics.CommandsFailed.Inc()
+		clientConn.WriteJSON(Message{
+			Type:  "result",
+			CmdID: msg.CmdID,
+			Error: "Send to jump agent failed",
+		})
+		return
+	}
+
+	timeout := msg.Timeout
+	if timeout <= 0 {
+		timeout = 60
+	}
+
+	select {
+	case result := <-resultCh:
+		latency := float64(time.Since(startTime).Milliseconds())
+		s.metrics.CommandLatency.Observe(latency)
+		if result.Error != "" {
+			s.metrics.CommandsFailed.Inc()
+		} else {
+			s.metrics.CommandsSuccess.Inc()
+		}
+		clientConn.WriteJSON(result)
+	case <-time.After(time.Duration(timeout+10) * time.Second):
+		s.metrics.CommandsFailed.Inc()
+		clientConn.WriteJSON(Message{
+			Type:  "result",
+			CmdID: msg.CmdID,
+			Error: "Proxy execution timeout",
+		})
+	}
+}
+
+// handleProxyFileTransfer 处理代理文件传输请求
+// 转发给跳板机 Agent，由其处理与内网 Agent 的文件传输
+func (s *RelayServer) handleProxyFileTransfer(clientConn *websocket.Conn, msg *Message, msgType string) {
+	// 跳板机 Agent ID
+	jumpAgentID := msg.TargetID
+	if jumpAgentID == "" {
+		jumpAgentID = "default"
+	}
+
+	s.log.Info("Proxy file transfer", map[string]interface{}{
+		"type":         msgType,
+		"jump_agent":   jumpAgentID,
+		"proxy_target": msg.ProxyTarget,
+		"filename":     msg.Filename,
+	})
+
+	s.mu.RLock()
+	agentConn, ok := s.agents[jumpAgentID]
+	s.mu.RUnlock()
+
+	if !ok {
+		clientConn.WriteJSON(Message{
+			Type:       "file_result",
+			TransferID: msg.TransferID,
+			Error:      fmt.Sprintf("Jump agent '%s' not connected", jumpAgentID),
+		})
+		return
+	}
+
+	resultCh := make(chan *Message, 1)
+	s.mu.Lock()
+	s.pending[msg.TransferID] = resultCh
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, msg.TransferID)
+		s.mu.Unlock()
+	}()
+
+	// 转发代理文件传输请求给跳板机 Agent
+	proxyMsg := Message{
+		Type:        msgType,
+		TransferID:  msg.TransferID,
+		Filename:    msg.Filename,
+		DestPath:    msg.DestPath,
+		ProxyTarget: msg.ProxyTarget,
+		ProxyServer: msg.ProxyServer,
+		ProxyKey:    msg.ProxyKey,
+		MinioBucket: msg.MinioBucket,
+		MinioKey:    msg.MinioKey,
+	}
+
+	if err := agentConn.WriteJSON(proxyMsg); err != nil {
+		clientConn.WriteJSON(Message{
+			Type:       "file_result",
+			TransferID: msg.TransferID,
+			Error:      "Send to jump agent failed",
+		})
+		return
+	}
+
+	// 等待结果（文件传输可能需要较长时间）
+	select {
+	case result := <-resultCh:
+		clientConn.WriteJSON(result)
+	case <-time.After(5 * time.Minute):
+		clientConn.WriteJSON(Message{
+			Type:       "file_result",
+			TransferID: msg.TransferID,
+			Error:      "Proxy file transfer timeout",
+		})
 	}
 }
 

@@ -276,6 +276,105 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 
 **支持的压缩格式**: zip, 7z, tar, gzip, bzip2, xz
 
+### 代理链路命令（多跳转发）
+
+| 命令 | 说明 |
+|------|------|
+| `proxy <jump> <server> <target> <cmd>` | 通过跳板机代理执行命令 |
+| `proxy-set <jump> <server> <target>` | 设置默认代理链路 |
+| `proxy-clear` | 清除代理设置 |
+
+## 代理链路功能
+
+支持通过多跳代理访问内网服务器，适用于以下场景：
+
+```
+本机 CLI → 中转服务器 → A跳板机(有外网) → B内网服务器(无外网)
+```
+
+### 架构说明
+
+```
+┌─────────────┐      ┌─────────────┐      ┌─────────────┐      ┌─────────────┐
+│  本机 CLI   │ ───> │  云端 Relay │ ───> │  A 跳板机   │ ───> │  B 内网机   │
+│             │  WS  │   (公网)    │  WS  │   (Agent)   │  WS  │   (Agent)   │
+└─────────────┘      └─────────────┘      └─────────────┘      └─────────────┘
+                                                ↓
+                                          内网 Relay 服务器
+```
+
+### 配置跳板机 Agent
+
+在跳板机 A 的 `config.json` 中配置代理目标：
+
+```json
+{
+  "server": "http://公网relay:8851",
+  "proxy_targets": [
+    {
+      "id": "内网机B",
+      "server": "http://内网relay:8851",
+      "api_key": "内网relay的APIKey"
+    }
+  ]
+}
+```
+
+### 使用方法
+
+#### 方法1：单次代理命令
+
+```bash
+# 格式: proxy <跳板机ID> <目标服务器> <目标AgentID> <命令>
+proxy agent-A http://192.168.1.100:8851 agent-B ls
+proxy agent-A http://内网relay:8851 内网机B "dir C:\\"
+```
+
+#### 方法2：设置默认代理链路
+
+```bash
+# 设置代理链路后，所有命令自动通过代理执行
+proxy-set agent-A http://192.168.1.100:8851 agent-B
+
+# 之后的命令会自动通过代理执行
+ls
+cat /etc/hostname
+pwd
+
+# 清除代理设置，恢复直连模式
+proxy-clear
+```
+
+### 工作流程
+
+1. CLI 发送 `proxy_exec` 消息到云端 Relay
+2. Relay 转发给跳板机 Agent A
+3. Agent A 连接到内网 Relay 服务器
+4. Agent A 将命令转发给目标 Agent B
+5. 结果原路返回
+
+### 代理文件传输
+
+支持通过代理链上传/下载文件（最大 100MB）：
+
+```bash
+# 代理上传：本地文件 -> 跳板机 -> 内网机
+proxy-upload jump-agent-A http://192.168.1.100:8851 agent-B local.txt /tmp/remote.txt
+
+# 代理下载：内网机 -> 跳板机 -> 本地
+proxy-download jump-agent-A http://192.168.1.100:8851 agent-B /tmp/remote.txt local.txt
+```
+
+**传输流程（上传）**：
+1. CLI 上传文件到 MinIO
+2. 跳板机从 MinIO 下载
+3. 跳板机通过内网转发到目标机
+
+**传输流程（下载）**：
+1. 跳板机从目标机获取文件
+2. 跳板机上传到 MinIO
+3. CLI 从 MinIO 下载
+
 ## 压缩解压功能
 
 集成 7-Zip 命令行工具 (7za.exe)，解决不同 Windows 版本的兼容性问题。

@@ -41,6 +41,10 @@ const (
 	// 心跳
 	TypePing = "ping"
 	TypePong = "pong"
+
+	// 代理文件传输
+	TypeProxyUpload   = "proxy_upload"   // 代理上传：CLI -> 跳板机 -> 内网机
+	TypeProxyDownload = "proxy_download" // 代理下载：内网机 -> 跳板机 -> CLI
 )
 
 // Message WebSocket 消息格式
@@ -88,6 +92,15 @@ type Message struct {
 	// 历史记录
 	Limit   int           `json:"limit,omitempty"`
 	History []interface{} `json:"history,omitempty"`
+
+	// 代理链路字段 (Agent → Agent 转发)
+	ProxyTarget  string   `json:"proxy_target,omitempty"`  // 最终目标 Agent ID
+	ProxyChain   []string `json:"proxy_chain,omitempty"`   // 代理链路 [A, B, C] 表示 A→B→C
+	ProxyHop     int      `json:"proxy_hop,omitempty"`     // 当前跳数
+	ProxyServer  string   `json:"proxy_server,omitempty"`  // 下一跳服务器地址
+	ProxyKey     string   `json:"proxy_key,omitempty"`     // 下一跳认证密钥
+	IsProxyReq   bool     `json:"is_proxy_req,omitempty"`  // 是否为代理请求
+	OriginClient string   `json:"origin_client,omitempty"` // 原始客户端标识
 }
 
 // TrustedKey 受信任的客户端公钥

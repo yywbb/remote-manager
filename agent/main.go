@@ -27,10 +27,12 @@ import (
 	"golang.org/x/text/transform"
 
 	"remote-manager/pkg/archive"
+	"remote-manager/pkg/command"
 	"remote-manager/pkg/config"
 	"remote-manager/pkg/crypto"
 	minioutil "remote-manager/pkg/minio"
 	"remote-manager/pkg/protocol"
+	"remote-manager/pkg/proxy"
 )
 
 // 使用公共协议定义
@@ -57,24 +59,33 @@ type ChunkInfo struct {
 
 // Agent WebSocket 代理
 type Agent struct {
-	config      *RuntimeConfig
-	conn        *websocket.Conn
-	connMu      sync.Mutex
-	cwd         string
-	chunks      map[string]*ChunkInfo // 分片缓存 key=transferID
-	chunksMu    sync.Mutex
-	minioClient *minioutil.Client
-	minioCfg    config.MinIOConfig
-	archiver    *archive.Archiver // 压缩解压工具
+	config       *RuntimeConfig
+	conn         *websocket.Conn
+	connMu       sync.Mutex
+	cwd          string
+	chunks       map[string]*ChunkInfo // 分片缓存 key=transferID
+	chunksMu     sync.Mutex
+	minioClient  *minioutil.Client
+	minioCfg     config.MinIOConfig
+	archiver     *archive.Archiver             // 压缩解压工具
+	proxyMgr     *proxy.Manager                // 代理连接管理器
+	proxyTargets map[string]*proxy.ProxyTarget // 配置的代理目标
+	cmdHandler   *command.Handler              // 跨平台命令处理器
 }
 
 // NewAgent 创建代理实例
-func NewAgent(cfg *RuntimeConfig, minioCfg config.MinIOConfig) *Agent {
+func NewAgent(cfg *RuntimeConfig, minioCfg config.MinIOConfig, proxyTargets map[string]*proxy.ProxyTarget) *Agent {
+	hostname, _ := os.Hostname()
+	cwd, _ := os.Getwd()
 	return &Agent{
-		config:   cfg,
-		chunks:   make(map[string]*ChunkInfo),
-		minioCfg: minioCfg,
-		archiver: archive.NewArchiver(),
+		config:       cfg,
+		cwd:          cwd,
+		chunks:       make(map[string]*ChunkInfo),
+		minioCfg:     minioCfg,
+		archiver:     archive.NewArchiver(),
+		proxyMgr:     proxy.NewManager(cfg.AgentID, hostname),
+		proxyTargets: proxyTargets,
+		cmdHandler:   command.NewHandler(cwd),
 	}
 }
 
@@ -95,7 +106,7 @@ func (a *Agent) initMinIO() error {
 func (a *Agent) downloadFromMinIO(msg *Message) map[string]interface{} {
 	objectKey := msg.MinioKey
 	destPath := msg.DestPath
-	
+
 	if destPath == "" {
 		destPath = msg.Filename
 	}
@@ -114,7 +125,7 @@ func (a *Agent) downloadFromMinIO(msg *Message) map[string]interface{} {
 	// 从 MinIO 下载（带进度）
 	ctx := context.Background()
 	fmt.Printf("  Downloading: %s\n", objectKey)
-	
+
 	err := a.minioClient.DownloadFile(ctx, objectKey, destPath, true)
 	if err != nil {
 		return map[string]interface{}{"error": fmt.Sprintf("MinIO download failed: %v", err), "returncode": 1}
@@ -139,7 +150,7 @@ func (a *Agent) downloadFromMinIO(msg *Message) map[string]interface{} {
 func (a *Agent) uploadToMinIO(msg *Message) map[string]interface{} {
 	objectKey := msg.MinioKey
 	srcPath := msg.Cmd // 源文件路径
-	
+
 	srcPath = a.resolvePath(srcPath)
 
 	// 检查文件是否存在
@@ -156,7 +167,7 @@ func (a *Agent) uploadToMinIO(msg *Message) map[string]interface{} {
 	// 上传到 MinIO（带进度）
 	ctx := context.Background()
 	fmt.Printf("  Uploading: %s (%.2f MB)\n", srcPath, float64(fileInfo.Size())/1024/1024)
-	
+
 	err = a.minioClient.UploadFile(ctx, srcPath, objectKey, true)
 	if err != nil {
 		return map[string]interface{}{"error": fmt.Sprintf("MinIO upload failed: %v", err), "returncode": 1}
@@ -317,117 +328,27 @@ func (a *Agent) handleCommand(msg *Message) map[string]interface{} {
 	parts := strings.Fields(cmd)
 
 	switch {
+	// CD 命令需要特殊处理（更新工作目录）
 	case strings.HasPrefix(cmdLower, "cd "):
 		path := strings.TrimSpace(cmd[3:])
-		result := a.executeCommand(fmt.Sprintf(`cd /d "%s" && cd`, path), "", 5)
-		if rc, ok := result["returncode"].(int); ok && rc == 0 {
-			a.cwd = strings.TrimSpace(result["stdout"].(string))
-			return map[string]interface{}{"success": true, "stdout": fmt.Sprintf("Changed to: %s\n", a.cwd), "returncode": 0}
+		newPath := a.cmdHandler.ResolvePath(path)
+		info, err := os.Stat(newPath)
+		if err != nil || !info.IsDir() {
+			return map[string]interface{}{"stderr": fmt.Sprintf("Directory not found: %s\n", path), "returncode": 1}
 		}
-		return map[string]interface{}{"stderr": fmt.Sprintf("Directory not found: %s\n", path), "returncode": 1}
+		a.cwd = newPath
+		a.cmdHandler.SetCwd(newPath)
+		return map[string]interface{}{"success": true, "stdout": a.cwd + "\n", "returncode": 0}
 
-	case cmdLower == "ls" || strings.HasPrefix(cmdLower, "ls "):
-		path := a.cwd
-		if len(parts) > 1 {
-			path = a.resolvePath(parts[1])
+	// 内置命令使用跨平台处理器
+	case command.IsBuiltinCommand(cmd):
+		result := a.cmdHandler.Execute(cmd)
+		return map[string]interface{}{
+			"success":    result.Success,
+			"stdout":     result.Stdout,
+			"stderr":     result.Stderr,
+			"returncode": result.ReturnCode,
 		}
-		if path == "" {
-			path = "."
-		}
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return map[string]interface{}{"stderr": err.Error() + "\n", "returncode": 1}
-		}
-		var sb strings.Builder
-		sb.WriteString(fmt.Sprintf("Directory: %s\n\n", path))
-		for _, entry := range entries {
-			info, _ := entry.Info()
-			t := "FILE"
-			size := ""
-			if entry.IsDir() {
-				t = "DIR "
-				size = "<DIR>"
-			} else if info != nil {
-				size = fmt.Sprintf("%d", info.Size())
-			}
-			mod := ""
-			if info != nil {
-				mod = info.ModTime().Format("2006-01-02 15:04")
-			}
-			sb.WriteString(fmt.Sprintf("[%s] %s  %10s  %s\n", t, mod, size, entry.Name()))
-		}
-		return map[string]interface{}{"success": true, "stdout": sb.String(), "returncode": 0}
-
-	case strings.HasPrefix(cmdLower, "mkdir "):
-		if len(parts) > 1 {
-			path := a.resolvePath(parts[1])
-			if err := os.MkdirAll(path, 0755); err != nil {
-				return map[string]interface{}{"stderr": err.Error() + "\n", "returncode": 1}
-			}
-			return map[string]interface{}{"success": true, "stdout": fmt.Sprintf("Created: %s\n", path), "returncode": 0}
-		}
-		return map[string]interface{}{"stderr": "Usage: mkdir <path>\n", "returncode": 1}
-
-	case strings.HasPrefix(cmdLower, "rm "):
-		if len(parts) > 1 {
-			path := a.resolvePath(parts[1])
-			info, err := os.Stat(path)
-			if err != nil {
-				return map[string]interface{}{"stderr": err.Error() + "\n", "returncode": 1}
-			}
-			if info.IsDir() {
-				err = os.RemoveAll(path)
-			} else {
-				err = os.Remove(path)
-			}
-			if err != nil {
-				return map[string]interface{}{"stderr": err.Error() + "\n", "returncode": 1}
-			}
-			return map[string]interface{}{"success": true, "stdout": fmt.Sprintf("Deleted: %s\n", path), "returncode": 0}
-		}
-		return map[string]interface{}{"stderr": "Usage: rm <path>\n", "returncode": 1}
-
-	case strings.HasPrefix(cmdLower, "mv "):
-		if len(parts) >= 3 {
-			old := a.resolvePath(parts[1])
-			new := a.resolvePath(parts[2])
-			if err := os.Rename(old, new); err != nil {
-				return map[string]interface{}{"stderr": err.Error() + "\n", "returncode": 1}
-			}
-			return map[string]interface{}{"success": true, "stdout": fmt.Sprintf("Moved: %s -> %s\n", old, new), "returncode": 0}
-		}
-		return map[string]interface{}{"stderr": "Usage: mv <old> <new>\n", "returncode": 1}
-
-	case strings.HasPrefix(cmdLower, "cat "):
-		if len(parts) > 1 {
-			path := a.resolvePath(parts[1])
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return map[string]interface{}{"stderr": err.Error() + "\n", "returncode": 1}
-			}
-			return map[string]interface{}{"success": true, "stdout": gbkToUtf8(data), "returncode": 0}
-		}
-		return map[string]interface{}{"stderr": "Usage: cat <file>\n", "returncode": 1}
-
-	case strings.HasPrefix(cmdLower, "stat "):
-		if len(parts) > 1 {
-			path := a.resolvePath(parts[1])
-			info, err := os.Stat(path)
-			if err != nil {
-				return map[string]interface{}{"stderr": err.Error() + "\n", "returncode": 1}
-			}
-			t := "File"
-			if info.IsDir() {
-				t = "Directory"
-			}
-			var sb strings.Builder
-			sb.WriteString(fmt.Sprintf("Path: %s\n", path))
-			sb.WriteString(fmt.Sprintf("Type: %s\n", t))
-			sb.WriteString(fmt.Sprintf("Size: %d bytes\n", info.Size()))
-			sb.WriteString(fmt.Sprintf("Modified: %s\n", info.ModTime().Format("2006-01-02 15:04:05")))
-			return map[string]interface{}{"success": true, "stdout": sb.String(), "returncode": 0}
-		}
-		return map[string]interface{}{"stderr": "Usage: stat <path>\n", "returncode": 1}
 
 	case strings.HasPrefix(cmdLower, "__receive_file__ "):
 		if len(parts) >= 3 {
@@ -456,6 +377,30 @@ func (a *Agent) handleCommand(msg *Message) map[string]interface{} {
 	// 检查解压工具状态
 	case cmdLower == "7z --version" || cmdLower == "7z -v":
 		return a.checkArchiveTool()
+
+	// 读取文件并返回 base64 编码（用于代理下载）
+	case strings.HasPrefix(cmdLower, "base64_file "):
+		filePath := strings.TrimSpace(cmd[12:])
+		filePath = a.resolvePath(filePath)
+		data, err := os.ReadFile(filePath)
+		if err != nil {
+			return map[string]interface{}{
+				"stderr":     fmt.Sprintf("Read file failed: %v\n", err),
+				"returncode": 1,
+			}
+		}
+		// 检查文件大小限制 (100MB)
+		if len(data) > 100*1024*1024 {
+			return map[string]interface{}{
+				"stderr":     "File too large for proxy transfer (max 100MB)\n",
+				"returncode": 1,
+			}
+		}
+		return map[string]interface{}{
+			"success":    true,
+			"stdout":     base64.StdEncoding.EncodeToString(data),
+			"returncode": 0,
+		}
 
 	default:
 		return a.executeCommand(cmd, msg.Cwd, msg.Timeout)
@@ -805,6 +750,288 @@ func (a *Agent) initArchiveTool() map[string]interface{} {
 	}
 }
 
+// handleProxyExec 处理代理执行请求，转发命令到另一个 Relay 服务器的 Agent
+func (a *Agent) handleProxyExec(msg *Message) map[string]interface{} {
+	proxyServer := msg.ProxyServer
+	proxyTarget := msg.ProxyTarget
+	proxyKey := msg.ProxyKey
+
+	if proxyServer == "" {
+		// 尝试从配置中获取
+		if target, ok := a.proxyTargets[proxyTarget]; ok {
+			proxyServer = target.Server
+			if proxyKey == "" {
+				proxyKey = target.APIKey
+				if proxyKey == "" {
+					proxyKey = target.ClientKey
+				}
+			}
+		}
+	}
+
+	if proxyServer == "" {
+		return map[string]interface{}{
+			"error":      fmt.Sprintf("Proxy target '%s' not configured", proxyTarget),
+			"returncode": 1,
+		}
+	}
+
+	// 创建代理目标配置
+	target := &proxy.ProxyTarget{
+		ID:        proxyTarget,
+		Server:    proxyServer,
+		APIKey:    proxyKey,
+		ClientKey: a.config.ClientKey, // 使用本机密钥
+	}
+
+	// 获取或创建代理连接
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	client, err := a.proxyMgr.GetOrConnect(ctx, target)
+	if err != nil {
+		return map[string]interface{}{
+			"error":      fmt.Sprintf("Connect to proxy server failed: %v", err),
+			"returncode": 1,
+		}
+	}
+
+	// 执行远程命令
+	result, err := client.Execute(ctx, proxyTarget, msg.CmdID, msg.Cmd, msg.Cwd, msg.Timeout)
+	if err != nil {
+		return map[string]interface{}{
+			"error":      fmt.Sprintf("Proxy execute failed: %v", err),
+			"returncode": 1,
+		}
+	}
+
+	if result.Error != "" {
+		return map[string]interface{}{
+			"error":      result.Error,
+			"returncode": 1,
+		}
+	}
+
+	return result.Result
+}
+
+// listProxyTargets 列出配置的代理目标
+func (a *Agent) listProxyTargets() string {
+	if len(a.proxyTargets) == 0 {
+		return "No proxy targets configured.\n"
+	}
+
+	var sb strings.Builder
+	sb.WriteString("Configured proxy targets:\n")
+	for id, target := range a.proxyTargets {
+		sb.WriteString(fmt.Sprintf("  - %s: %s\n", id, target.Server))
+	}
+	return sb.String()
+}
+
+// handleProxyUpload 处理代理上传：从 MinIO 下载文件，然后转发给内网 Agent
+func (a *Agent) handleProxyUpload(msg *Message) map[string]interface{} {
+	proxyServer := msg.ProxyServer
+	proxyTarget := msg.ProxyTarget
+	proxyKey := msg.ProxyKey
+
+	// 尝试从配置中获取
+	if proxyServer == "" {
+		if target, ok := a.proxyTargets[proxyTarget]; ok {
+			proxyServer = target.Server
+			if proxyKey == "" {
+				proxyKey = target.APIKey
+			}
+		}
+	}
+
+	if proxyServer == "" {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Proxy target '%s' not configured", proxyTarget),
+		}
+	}
+
+	// 1. 从 MinIO 下载文件到临时目录
+	minioClient, err := minioutil.NewClient(a.minioCfg)
+	if err != nil {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Init MinIO client failed: %v", err),
+		}
+	}
+
+	tempDir := os.TempDir()
+	tempFile := filepath.Join(tempDir, fmt.Sprintf("proxy_%s_%s", msg.TransferID, msg.Filename))
+	defer os.Remove(tempFile)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	fmt.Printf("  [Proxy Upload] Downloading from MinIO: %s\n", msg.MinioKey)
+	if err := minioClient.DownloadFile(ctx, msg.MinioKey, tempFile, false); err != nil {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Download from MinIO failed: %v", err),
+		}
+	}
+
+	// 2. 读取文件并编码
+	data, err := os.ReadFile(tempFile)
+	if err != nil {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Read temp file failed: %v", err),
+		}
+	}
+
+	// 检查文件大小限制 (100MB for proxy transfer)
+	if len(data) > 100*1024*1024 {
+		return map[string]interface{}{
+			"error": "File too large for proxy transfer (max 100MB)",
+		}
+	}
+
+	base64Data := base64.StdEncoding.EncodeToString(data)
+
+	// 3. 连接到目标 Relay 并转发文件
+	target := &proxy.ProxyTarget{
+		ID:        proxyTarget,
+		Server:    proxyServer,
+		APIKey:    proxyKey,
+		ClientKey: a.config.ClientKey,
+	}
+
+	client, err := a.proxyMgr.GetOrConnect(ctx, target)
+	if err != nil {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Connect to proxy server failed: %v", err),
+		}
+	}
+
+	fmt.Printf("  [Proxy Upload] Forwarding to Agent %s: %s\n", proxyTarget, msg.DestPath)
+	result, err := client.UploadFile(ctx, msg.TransferID, proxyTarget, msg.Filename, msg.DestPath, base64Data, 120)
+	if err != nil {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Proxy upload failed: %v", err),
+		}
+	}
+
+	if result.Error != "" {
+		return map[string]interface{}{
+			"error": result.Error,
+		}
+	}
+
+	return map[string]interface{}{
+		"success": true,
+		"message": fmt.Sprintf("File uploaded via proxy: %s -> %s", msg.Filename, msg.DestPath),
+	}
+}
+
+// handleProxyDownload 处理代理下载：从内网 Agent 获取文件，然后上传到 MinIO
+func (a *Agent) handleProxyDownload(msg *Message) map[string]interface{} {
+	proxyServer := msg.ProxyServer
+	proxyTarget := msg.ProxyTarget
+	proxyKey := msg.ProxyKey
+
+	// 尝试从配置中获取
+	if proxyServer == "" {
+		if target, ok := a.proxyTargets[proxyTarget]; ok {
+			proxyServer = target.Server
+			if proxyKey == "" {
+				proxyKey = target.APIKey
+			}
+		}
+	}
+
+	if proxyServer == "" {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Proxy target '%s' not configured", proxyTarget),
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	// 1. 连接到目标 Relay 并请求文件
+	target := &proxy.ProxyTarget{
+		ID:        proxyTarget,
+		Server:    proxyServer,
+		APIKey:    proxyKey,
+		ClientKey: a.config.ClientKey,
+	}
+
+	client, err := a.proxyMgr.GetOrConnect(ctx, target)
+	if err != nil {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Connect to proxy server failed: %v", err),
+		}
+	}
+
+	fmt.Printf("  [Proxy Download] Requesting from Agent %s: %s\n", proxyTarget, msg.Filename)
+	result, err := client.DownloadFile(ctx, msg.TransferID, proxyTarget, msg.Filename, 120)
+	if err != nil {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Proxy download failed: %v", err),
+		}
+	}
+
+	if result.Error != "" {
+		return map[string]interface{}{
+			"error": result.Error,
+		}
+	}
+
+	// 获取 base64 编码的文件内容
+	stdout, ok := result.Result["stdout"].(string)
+	if !ok || stdout == "" {
+		return map[string]interface{}{
+			"error": "No file data returned from target agent",
+		}
+	}
+
+	// 2. 解码文件数据
+	data, err := base64.StdEncoding.DecodeString(stdout)
+	if err != nil {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Decode file data failed: %v", err),
+		}
+	}
+
+	// 3. 保存到临时文件
+	tempDir := os.TempDir()
+	tempFile := filepath.Join(tempDir, fmt.Sprintf("proxy_%s_%s", msg.TransferID, filepath.Base(msg.Filename)))
+	defer os.Remove(tempFile)
+
+	if err := os.WriteFile(tempFile, data, 0644); err != nil {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Write temp file failed: %v", err),
+		}
+	}
+
+	// 4. 上传到 MinIO
+	minioClient, err := minioutil.NewClient(a.minioCfg)
+	if err != nil {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Init MinIO client failed: %v", err),
+		}
+	}
+
+	objectKey := fmt.Sprintf("proxy-downloads/%s/%s", msg.TransferID, filepath.Base(msg.Filename))
+	fmt.Printf("  [Proxy Download] Uploading to MinIO: %s\n", objectKey)
+
+	if err := minioClient.UploadFile(ctx, tempFile, objectKey, false); err != nil {
+		return map[string]interface{}{
+			"error": fmt.Sprintf("Upload to MinIO failed: %v", err),
+		}
+	}
+
+	return map[string]interface{}{
+		"success":      true,
+		"minio_bucket": a.minioCfg.Bucket,
+		"minio_key":    objectKey,
+		"file_size":    len(data),
+		"message":      fmt.Sprintf("File downloaded via proxy: %s", msg.Filename),
+	}
+}
+
 // checkArchiveTool 检查解压工具状态
 func (a *Agent) checkArchiveTool() map[string]interface{} {
 	if !a.archiver.IsToolAvailable() {
@@ -1011,6 +1238,52 @@ func (a *Agent) Run() {
 					a.writeJSON(resp)
 					os.Stdout.Sync()
 				}(msg)
+			case "proxy_exec":
+				// 代理执行命令到另一个 Agent
+				go func(m Message) {
+					fmt.Printf("[Proxy] %s -> %s: %s\n", m.ProxyServer, m.ProxyTarget, m.Cmd)
+					os.Stdout.Sync()
+					result := a.handleProxyExec(&m)
+					resp := Message{Type: "result", CmdID: m.CmdID, Result: result}
+					a.writeJSON(resp)
+					os.Stdout.Sync()
+				}(msg)
+			case "proxy_list":
+				// 列出可代理的目标
+				go func(m Message) {
+					targets := a.listProxyTargets()
+					resp := Message{Type: "result", CmdID: m.CmdID, Result: map[string]interface{}{
+						"success": true,
+						"stdout":  targets,
+					}}
+					a.writeJSON(resp)
+				}(msg)
+			case "proxy_upload":
+				// 代理上传：从 MinIO 下载文件，然后转发给内网 Agent
+				go func(m Message) {
+					fmt.Printf("[Proxy Upload] %s -> %s: %s\n", m.ProxyServer, m.ProxyTarget, m.Filename)
+					os.Stdout.Sync()
+					result := a.handleProxyUpload(&m)
+					resp := Message{Type: "file_result", TransferID: m.TransferID, Result: result}
+					if errMsg, ok := result["error"].(string); ok && errMsg != "" {
+						resp.Error = errMsg
+					}
+					a.writeJSON(resp)
+					os.Stdout.Sync()
+				}(msg)
+			case "proxy_download":
+				// 代理下载：从内网 Agent 获取文件，然后上传到 MinIO
+				go func(m Message) {
+					fmt.Printf("[Proxy Download] %s <- %s: %s\n", m.ProxyServer, m.ProxyTarget, m.Filename)
+					os.Stdout.Sync()
+					result := a.handleProxyDownload(&m)
+					resp := Message{Type: "file_result", TransferID: m.TransferID, Result: result}
+					if errMsg, ok := result["error"].(string); ok && errMsg != "" {
+						resp.Error = errMsg
+					}
+					a.writeJSON(resp)
+					os.Stdout.Sync()
+				}(msg)
 			}
 		}
 		a.conn = nil
@@ -1083,6 +1356,21 @@ func main() {
 		AgentID:      *agentID,
 		ReconnectSec: *reconnect,
 	}
-	agent := NewAgent(runtimeCfg, cfg.MinIO)
+
+	// 转换代理目标配置
+	proxyTargets := make(map[string]*proxy.ProxyTarget)
+	for _, pt := range cfg.ProxyTargets {
+		proxyTargets[pt.ID] = &proxy.ProxyTarget{
+			ID:        pt.ID,
+			Server:    pt.Server,
+			APIKey:    pt.APIKey,
+			ClientKey: pt.ClientKey,
+		}
+	}
+	if len(proxyTargets) > 0 {
+		fmt.Printf("Proxy targets: %d configured\n", len(proxyTargets))
+	}
+
+	agent := NewAgent(runtimeCfg, cfg.MinIO, proxyTargets)
 	agent.Run()
 }

@@ -44,3 +44,5 @@ users.json
 agents.json
 command_history.json
 audit_log.json
+
+proxy-test/

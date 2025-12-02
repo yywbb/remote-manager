@@ -44,14 +44,23 @@ type MinIOConfig struct {
 	UseSSL    bool   `json:"use_ssl"`
 }
 
+// ProxyTargetConfig 代理目标配置
+type ProxyTargetConfig struct {
+	ID        string `json:"id"`         // 目标 Agent ID
+	Server    string `json:"server"`     // 目标 Relay 服务器地址
+	APIKey    string `json:"api_key"`    // API 密钥
+	ClientKey string `json:"client_key"` // 客户端密钥
+}
+
 // AgentConfig Agent 配置
 type AgentConfig struct {
-	Server       string      `json:"server"`
-	Key          string      `json:"key"`
-	AgentID      string      `json:"agent_id"`
-	IDFile       string      `json:"idfile"`
-	ReconnectSec int         `json:"reconnect_sec"`
-	MinIO        MinIOConfig `json:"minio"`
+	Server       string              `json:"server"`
+	Key          string              `json:"key"`
+	AgentID      string              `json:"agent_id"`
+	IDFile       string              `json:"idfile"`
+	ReconnectSec int                 `json:"reconnect_sec"`
+	MinIO        MinIOConfig         `json:"minio"`
+	ProxyTargets []ProxyTargetConfig `json:"proxy_targets"` // 代理目标列表
 }
 
 // CLIConfig CLI 客户端配置
