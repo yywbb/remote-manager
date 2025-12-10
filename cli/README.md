@@ -12,6 +12,22 @@
 
 ## 快速开始
 
+### ⚠️ 重要：创建工作目录
+
+**必须创建独立的工作目录来运行 CLI，避免在代码仓库中生成临时文件！**
+
+```bash
+# 创建工作目录
+mkdir .workspace
+cd .workspace
+
+# 将 cli.exe 和 config.json 复制到工作目录
+copy ..\cli\cli.exe .
+copy ..\cli\config.json .
+```
+
+工作目录已添加到 `.gitignore`，不会纳入版本控制。
+
 ### 1. 配置
 
 将 `remote-cli.exe` 和 `config.json` 放在同一目录下。

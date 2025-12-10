@@ -11,6 +11,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -1292,6 +1293,49 @@ func (a *Agent) Run() {
 	}
 }
 
+// getLocalIPs 获取本机局域网 IP 列表
+func getLocalIPs() []string {
+	var ips []string
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ips
+	}
+	for _, addr := range addrs {
+		if ipNet, ok := addr.(*net.IPNet); ok && !ipNet.IP.IsLoopback() {
+			if ipNet.IP.To4() != nil {
+				ips = append(ips, ipNet.IP.String())
+			}
+		}
+	}
+	return ips
+}
+
+// getPublicIP 获取公网 IP
+func getPublicIP() string {
+	services := []string{
+		"https://ifconfig.me/ip",
+		"https://api.ipify.org",
+		"https://ipinfo.io/ip",
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	for _, svc := range services {
+		resp, err := client.Get(svc)
+		if err != nil {
+			continue
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			continue
+		}
+		ip := strings.TrimSpace(string(body))
+		if ip != "" {
+			return ip
+		}
+	}
+	return "无法获取"
+}
+
 func main() {
 	// 禁用 Quick Edit 模式，防止控制台点击导致程序暂停
 	disableQuickEdit()
@@ -1348,6 +1392,13 @@ func main() {
 	fmt.Printf("Server: %s\n", *serverURL)
 	fmt.Printf("Agent ID: %s\n", *agentID)
 	fmt.Printf("Key: %s...\n", clientKey[:16])
+
+	// 输出本机 IP 信息
+	localIPs := getLocalIPs()
+	if len(localIPs) > 0 {
+		fmt.Printf("Local IP: %s\n", strings.Join(localIPs, ", "))
+	}
+	fmt.Printf("Public IP: %s\n", getPublicIP())
 
 	runtimeCfg := &RuntimeConfig{
 		ServerURL:    *serverURL,
