@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -269,13 +270,22 @@ func gbkToUtf8(s []byte) string {
 	return string(d)
 }
 
-// executeCommand 执行系统命令
+// executeCommand 执行系统命令（跨平台）
 func (a *Agent) executeCommand(cmd string, cwd string, timeout int) map[string]interface{} {
 	workDir := cwd
 	if workDir == "" {
 		workDir = a.cwd
 	}
-	c := exec.Command("cmd", "/c", cmd)
+
+	// 根据操作系统选择 shell
+	var c *exec.Cmd
+	if runtime.GOOS == "windows" {
+		c = exec.Command("cmd", "/c", cmd)
+	} else {
+		// Linux/Mac 使用 bash 或 sh
+		c = exec.Command("/bin/sh", "-c", cmd)
+	}
+
 	if workDir != "" {
 		c.Dir = workDir
 	}
@@ -291,10 +301,18 @@ func (a *Agent) executeCommand(cmd string, cwd string, timeout int) map[string]i
 
 	select {
 	case err := <-done:
+		// Windows 使用 GBK 转 UTF-8，Linux 直接使用 UTF-8
+		stdoutStr := stdout.String()
+		stderrStr := stderr.String()
+		if runtime.GOOS == "windows" {
+			stdoutStr = gbkToUtf8(stdout.Bytes())
+			stderrStr = gbkToUtf8(stderr.Bytes())
+		}
+
 		result := map[string]interface{}{
 			"success":    err == nil,
-			"stdout":     gbkToUtf8(stdout.Bytes()),
-			"stderr":     gbkToUtf8(stderr.Bytes()),
+			"stdout":     stdoutStr,
+			"stderr":     stderrStr,
 			"returncode": 0,
 		}
 		if err != nil {
