@@ -372,16 +372,56 @@ func (h *Handler) removeDir(args []string) *Result {
 	return &Result{Success: true, Stdout: "Directory removed\n", ReturnCode: 0}
 }
 
-// copyFile 复制文件
+// copyFile 复制文件或目录
+// 支持参数: -r/-R (递归), -f (强制覆盖)
 func (h *Handler) copyFile(args []string) *Result {
-	if len(args) < 2 {
-		return &Result{Stderr: "cp: missing operand\n", ReturnCode: 1}
+	recursive := false
+	force := false
+	var paths []string
+
+	for _, arg := range args {
+		switch arg {
+		case "-r", "-R":
+			recursive = true
+		case "-f":
+			force = true
+		case "-rf", "-fr", "-Rf", "-fR":
+			recursive = true
+			force = true
+		default:
+			if !strings.HasPrefix(arg, "-") {
+				paths = append(paths, arg)
+			}
+		}
 	}
 
-	src := h.ResolvePath(args[len(args)-2])
-	dst := h.ResolvePath(args[len(args)-1])
+	if len(paths) < 2 {
+		return &Result{Stderr: "cp: missing operand\nUsage: cp [-r] [-f] <source> <dest>\n", ReturnCode: 1}
+	}
 
-	data, err := os.ReadFile(src)
+	src := h.ResolvePath(paths[0])
+	dst := h.ResolvePath(paths[1])
+
+	srcInfo, err := os.Stat(src)
+	if err != nil {
+		return &Result{Stderr: fmt.Sprintf("cp: %v\n", err), ReturnCode: 1}
+	}
+
+	// 源是目录
+	if srcInfo.IsDir() {
+		if !recursive {
+			return &Result{Stderr: fmt.Sprintf("cp: '%s' is a directory (use -r to copy recursively)\n", src), ReturnCode: 1}
+		}
+		return h.copyDir(src, dst, force)
+	}
+
+	// 源是文件
+	return h.copySingleFile(src, dst, force)
+}
+
+// copySingleFile 复制单个文件
+func (h *Handler) copySingleFile(src, dst string, force bool) *Result {
+	srcInfo, err := os.Stat(src)
 	if err != nil {
 		return &Result{Stderr: fmt.Sprintf("cp: %v\n", err), ReturnCode: 1}
 	}
@@ -391,32 +431,161 @@ func (h *Handler) copyFile(args []string) *Result {
 		dst = filepath.Join(dst, filepath.Base(src))
 	}
 
-	if err := os.WriteFile(dst, data, 0644); err != nil {
+	// 检查目标文件是否存在
+	if _, err := os.Stat(dst); err == nil && !force {
+		return &Result{Stderr: fmt.Sprintf("cp: '%s' already exists (use -f to overwrite)\n", dst), ReturnCode: 1}
+	}
+
+	// 确保目标目录存在
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return &Result{Stderr: fmt.Sprintf("cp: %v\n", err), ReturnCode: 1}
 	}
 
-	return &Result{Success: true, Stdout: "Copied\n", ReturnCode: 0}
-}
-
-// moveFile 移动/重命名文件
-func (h *Handler) moveFile(args []string) *Result {
-	if len(args) < 2 {
-		return &Result{Stderr: "mv: missing operand\n", ReturnCode: 1}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return &Result{Stderr: fmt.Sprintf("cp: %v\n", err), ReturnCode: 1}
 	}
 
-	src := h.ResolvePath(args[0])
-	dst := h.ResolvePath(args[1])
+	if err := os.WriteFile(dst, data, srcInfo.Mode()); err != nil {
+		return &Result{Stderr: fmt.Sprintf("cp: %v\n", err), ReturnCode: 1}
+	}
+
+	return &Result{Success: true, Stdout: fmt.Sprintf("Copied: %s -> %s\n", src, dst), ReturnCode: 0}
+}
+
+// copyDir 递归复制目录
+func (h *Handler) copyDir(src, dst string, force bool) *Result {
+	srcInfo, err := os.Stat(src)
+	if err != nil {
+		return &Result{Stderr: fmt.Sprintf("cp: %v\n", err), ReturnCode: 1}
+	}
+
+	// 创建目标目录
+	if err := os.MkdirAll(dst, srcInfo.Mode()); err != nil {
+		return &Result{Stderr: fmt.Sprintf("cp: %v\n", err), ReturnCode: 1}
+	}
+
+	var copied int
+	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		// 计算相对路径
+		relPath, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		dstPath := filepath.Join(dst, relPath)
+
+		if d.IsDir() {
+			info, _ := d.Info()
+			mode := fs.FileMode(0755)
+			if info != nil {
+				mode = info.Mode()
+			}
+			return os.MkdirAll(dstPath, mode)
+		}
+
+		// 复制文件
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+
+		// 检查目标是否存在
+		if _, err := os.Stat(dstPath); err == nil && !force {
+			return fmt.Errorf("'%s' already exists", dstPath)
+		}
+
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(dstPath, data, info.Mode()); err != nil {
+			return err
+		}
+		copied++
+		return nil
+	})
+
+	if err != nil {
+		return &Result{Stderr: fmt.Sprintf("cp: %v\n", err), ReturnCode: 1}
+	}
+
+	return &Result{Success: true, Stdout: fmt.Sprintf("Copied %d files: %s -> %s\n", copied, src, dst), ReturnCode: 0}
+}
+
+// moveFile 移动/重命名文件或目录
+// 支持参数: -f (强制覆盖)
+func (h *Handler) moveFile(args []string) *Result {
+	force := false
+	var paths []string
+
+	for _, arg := range args {
+		switch arg {
+		case "-f":
+			force = true
+		default:
+			if !strings.HasPrefix(arg, "-") {
+				paths = append(paths, arg)
+			}
+		}
+	}
+
+	if len(paths) < 2 {
+		return &Result{Stderr: "mv: missing operand\nUsage: mv [-f] <source> <dest>\n", ReturnCode: 1}
+	}
+
+	src := h.ResolvePath(paths[0])
+	dst := h.ResolvePath(paths[1])
+
+	// 检查源文件是否存在
+	if _, err := os.Stat(src); err != nil {
+		return &Result{Stderr: fmt.Sprintf("mv: %v\n", err), ReturnCode: 1}
+	}
 
 	// 如果目标是目录，移动到目录下
 	if info, err := os.Stat(dst); err == nil && info.IsDir() {
 		dst = filepath.Join(dst, filepath.Base(src))
 	}
 
-	if err := os.Rename(src, dst); err != nil {
+	// 检查目标是否存在
+	if _, err := os.Stat(dst); err == nil {
+		if !force {
+			return &Result{Stderr: fmt.Sprintf("mv: '%s' already exists (use -f to overwrite)\n", dst), ReturnCode: 1}
+		}
+		// 强制模式下先删除目标
+		os.RemoveAll(dst)
+	}
+
+	// 确保目标目录存在
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 		return &Result{Stderr: fmt.Sprintf("mv: %v\n", err), ReturnCode: 1}
 	}
 
-	return &Result{Success: true, Stdout: "Moved\n", ReturnCode: 0}
+	if err := os.Rename(src, dst); err != nil {
+		// 如果 rename 失败（跨磁盘），尝试复制后删除
+		srcInfo, _ := os.Stat(src)
+		if srcInfo != nil && srcInfo.IsDir() {
+			result := h.copyDir(src, dst, true)
+			if !result.Success {
+				return result
+			}
+			os.RemoveAll(src)
+		} else {
+			data, err := os.ReadFile(src)
+			if err != nil {
+				return &Result{Stderr: fmt.Sprintf("mv: %v\n", err), ReturnCode: 1}
+			}
+			if err := os.WriteFile(dst, data, 0644); err != nil {
+				return &Result{Stderr: fmt.Sprintf("mv: %v\n", err), ReturnCode: 1}
+			}
+			os.Remove(src)
+		}
+	}
+
+	return &Result{Success: true, Stdout: fmt.Sprintf("Moved: %s -> %s\n", src, dst), ReturnCode: 0}
 }
 
 // touchFile 创建空文件或更新时间戳
