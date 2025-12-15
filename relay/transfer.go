@@ -196,10 +196,12 @@ func (s *RelayServer) handleMinIOTransfer(clientConn *websocket.Conn, msg *Messa
 	resultCh := make(chan *Message, 1)
 	s.mu.Lock()
 	s.pending[msg.TransferID] = resultCh
+	s.transferClients[msg.TransferID] = clientConn // 记录 CLI 连接用于进度广播
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.pending, msg.TransferID)
+		delete(s.transferClients, msg.TransferID)
 		s.mu.Unlock()
 	}()
 

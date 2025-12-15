@@ -176,12 +176,15 @@ func (c *Client) Upload(localPath, remotePath string) error {
 // notifyAgentDownload 通知 Agent 从 MinIO 下载文件
 func (c *Client) notifyAgentDownload(transferID, objectKey, destPath string, fileSize int64) error {
 	resultCh := make(chan *Message, 1)
+	progressCh := make(chan *Message, 10)
 	c.mu.Lock()
 	c.pending[transferID] = resultCh
+	c.progress[transferID] = progressCh
 	c.mu.Unlock()
 	defer func() {
 		c.mu.Lock()
 		delete(c.pending, transferID)
+		delete(c.progress, transferID)
 		c.mu.Unlock()
 	}()
 
@@ -207,19 +210,30 @@ func (c *Client) notifyAgentDownload(transferID, objectKey, destPath string, fil
 		return err
 	}
 
-	select {
-	case result := <-resultCh:
-		if result.Error != "" {
-			return fmt.Errorf(result.Error)
-		}
-		if result.Result != nil {
-			if stdout, ok := result.Result["stdout"].(string); ok {
-				fmt.Print(stdout)
+	// 使用可重置的超时（收到进度消息时重置）
+	timeout := time.NewTimer(60 * time.Second)
+	defer timeout.Stop()
+
+	for {
+		select {
+		case result := <-resultCh:
+			if result.Error != "" {
+				return fmt.Errorf(result.Error)
 			}
+			if result.Result != nil {
+				if stdout, ok := result.Result["stdout"].(string); ok {
+					fmt.Print(stdout)
+				}
+			}
+			return nil
+		case prog := <-progressCh:
+			// 收到进度，重置超时并显示
+			timeout.Reset(60 * time.Second)
+			fmt.Printf("\r  [Progress] %.1f%% (%.2f/%.2f MB)    ",
+				prog.Progress, float64(prog.Current)/1024/1024, float64(prog.TotalSize)/1024/1024)
+		case <-timeout.C:
+			return fmt.Errorf("download timeout (no progress for 60s)")
 		}
-		return nil
-	case <-time.After(300 * time.Second):
-		return fmt.Errorf("download timeout")
 	}
 }
 

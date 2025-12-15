@@ -200,7 +200,18 @@ func DownloadFromMinIO(a *core.Agent, msg *core.Message) map[string]interface{} 
 
 	fmt.Printf("  Downloading: %s\n", msg.Filename)
 
-	err := downloadFromURL(msg.PresignedURL, destPath, msg.TotalSize)
+	// 进度回调函数
+	progressCallback := func(current, total int64) {
+		a.WriteJSON(core.Message{
+			Type:       "transfer_progress",
+			TransferID: msg.TransferID,
+			Progress:   float64(current) / float64(total) * 100,
+			Current:    current,
+			TotalSize:  total,
+		})
+	}
+
+	err := downloadFromURLWithCallback(msg.PresignedURL, destPath, msg.TotalSize, progressCallback)
 	if err != nil {
 		return map[string]interface{}{"error": fmt.Sprintf("download failed: %v", err), "returncode": 1}
 	}
@@ -219,8 +230,8 @@ func DownloadFromMinIO(a *core.Agent, msg *core.Message) map[string]interface{} 
 	}
 }
 
-// downloadFromURL 从 URL 下载文件（带进度显示）
-func downloadFromURL(url, destPath string, totalSize int64) error {
+// downloadFromURLWithCallback 从 URL 下载文件（带进度回调）
+func downloadFromURLWithCallback(url, destPath string, totalSize int64, progressCallback func(current, total int64)) error {
 	os.MkdirAll(filepath.Dir(destPath), 0755)
 
 	client := &http.Client{Timeout: 10 * time.Minute}
@@ -242,6 +253,7 @@ func downloadFromURL(url, destPath string, totalSize int64) error {
 
 	// 带进度下载
 	var written int64
+	var lastReport int64
 	buf := make([]byte, 32*1024)
 	for {
 		n, readErr := resp.Body.Read(buf)
@@ -253,6 +265,11 @@ func downloadFromURL(url, destPath string, totalSize int64) error {
 			written += int64(n)
 			if totalSize > 0 {
 				printProgress("Downloading", written, totalSize)
+				// 每 1MB 或每 5% 广播一次进度
+				if progressCallback != nil && (written-lastReport >= 1024*1024 || written == totalSize) {
+					progressCallback(written, totalSize)
+					lastReport = written
+				}
 			}
 		}
 		if readErr != nil {
@@ -394,7 +411,7 @@ func UpdateAgent(a *core.Agent, msg *core.Message) map[string]interface{} {
 
 	fmt.Printf("  Downloading update...\n")
 
-	err = downloadFromURL(msg.PresignedURL, newPath, msg.TotalSize)
+	err = downloadFromURLWithCallback(msg.PresignedURL, newPath, msg.TotalSize, nil)
 	if err != nil {
 		return map[string]interface{}{"error": fmt.Sprintf("Download update failed: %v", err), "returncode": 1}
 	}

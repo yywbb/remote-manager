@@ -33,6 +33,7 @@ type Client struct {
 	remoteCwd    string // 远程当前目录
 	agentBaseDir string // Agent 安装目录（安全边界）
 	pending      map[string]chan *Message
+	progress     map[string]chan *Message // 进度消息通道
 	mu           sync.Mutex
 	wsMu         sync.Mutex // websocket 写入锁
 	minioClient  *minioutil.Client
@@ -56,6 +57,7 @@ func NewClient(serverURL, apiKey, clientKey, targetID string, minioCfg config.Mi
 		targetID:  targetID,
 		localCwd:  cwd,
 		pending:   make(map[string]chan *Message),
+		progress:  make(map[string]chan *Message),
 		minioCfg:  minioCfg,
 	}
 }
@@ -151,6 +153,17 @@ func (c *Client) receiveLoop() {
 			c.mu.Unlock()
 			if ok {
 				ch <- &msg
+			}
+		case "transfer_progress":
+			// 收到进度消息，转发到进度通道
+			c.mu.Lock()
+			ch, ok := c.progress[msg.TransferID]
+			c.mu.Unlock()
+			if ok {
+				select {
+				case ch <- &msg:
+				default:
+				}
 			}
 		case "chunk_result":
 			c.mu.Lock()

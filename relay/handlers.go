@@ -112,6 +112,14 @@ func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
 			if ok {
 				ch <- &msg
 			}
+		case "transfer_progress":
+			// 转发下载进度到对应的 CLI
+			s.mu.RLock()
+			clientConn, ok := s.transferClients[msg.TransferID]
+			s.mu.RUnlock()
+			if ok && clientConn != nil {
+				clientConn.WriteJSON(msg)
+			}
 		case "chunk_result":
 			s.mu.RLock()
 			ch, ok := s.pending[msg.TransferID]

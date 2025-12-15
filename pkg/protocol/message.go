@@ -76,6 +76,10 @@ type Message struct {
 	TotalSize   int64 `json:"total_size,omitempty"`   // 文件总大小
 	ChunkSize   int   `json:"chunk_size,omitempty"`   // 分片大小
 
+	// 进度广播字段
+	Progress float64 `json:"progress,omitempty"` // 进度百分比 (0-100)
+	Current  int64   `json:"current,omitempty"`  // 当前已传输字节数
+
 	// MinIO 文件传输字段
 	MinioBucket  string `json:"minio_bucket,omitempty"`  // MinIO Bucket
 	MinioKey     string `json:"minio_key,omitempty"`     // MinIO Object Key

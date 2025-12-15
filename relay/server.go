@@ -28,40 +28,42 @@ type TrustedKey = protocol.TrustedKey
 
 // RelayServer 中转服务器
 type RelayServer struct {
-	apiKey      string
-	agents      map[string]*websocket.Conn
-	clients     map[string]*websocket.Conn
-	pending     map[string]chan *Message
-	files       map[string]*Message
-	trustedKeys []TrustedKey
-	keysFile    string
-	mu          sync.RWMutex
-	upgrader    websocket.Upgrader
-	log         *logger.Logger
-	metrics     *metrics.RelayMetrics
-	agentMgr    *agent.Manager
-	history     *history.Store
-	auth        *auth.Manager
-	policy      *policy.Manager
-	minioCfg    config.MinIOConfig
-	minioClient *minioutil.Client
+	apiKey          string
+	agents          map[string]*websocket.Conn
+	clients         map[string]*websocket.Conn
+	pending         map[string]chan *Message
+	files           map[string]*Message
+	transferClients map[string]*websocket.Conn // TransferID -> CLI 连接（用于进度广播）
+	trustedKeys     []TrustedKey
+	keysFile        string
+	mu              sync.RWMutex
+	upgrader        websocket.Upgrader
+	log             *logger.Logger
+	metrics         *metrics.RelayMetrics
+	agentMgr        *agent.Manager
+	history         *history.Store
+	auth            *auth.Manager
+	policy          *policy.Manager
+	minioCfg        config.MinIOConfig
+	minioClient     *minioutil.Client
 }
 
 // NewRelayServer 创建中转服务器
 func NewRelayServer(apiKey, keysFile string, log *logger.Logger, minioCfg config.MinIOConfig) *RelayServer {
 	s := &RelayServer{
-		apiKey:   apiKey,
-		agents:   make(map[string]*websocket.Conn),
-		clients:  make(map[string]*websocket.Conn),
-		pending:  make(map[string]chan *Message),
-		files:    make(map[string]*Message),
-		keysFile: keysFile,
-		upgrader: websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }},
-		log:      log,
-		metrics:  metrics.NewRelayMetrics(),
-		agentMgr: agent.NewManager("agents.json"),
-		history:  history.NewStore(nil),
-		minioCfg: minioCfg,
+		apiKey:          apiKey,
+		agents:          make(map[string]*websocket.Conn),
+		clients:         make(map[string]*websocket.Conn),
+		pending:         make(map[string]chan *Message),
+		files:           make(map[string]*Message),
+		transferClients: make(map[string]*websocket.Conn),
+		keysFile:        keysFile,
+		upgrader:        websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }},
+		log:             log,
+		metrics:         metrics.NewRelayMetrics(),
+		agentMgr:        agent.NewManager("agents.json"),
+		history:         history.NewStore(nil),
+		minioCfg:        minioCfg,
 	}
 	s.loadTrustedKeys()
 	s.initMinIO()
