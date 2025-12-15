@@ -54,6 +54,9 @@
             <button onclick="showTab('metrics')" class="tab-btn py-3 px-1 text-sm font-medium text-gray-400 hover:text-gray-200" data-tab="metrics">
                 监控指标
             </button>
+            <button onclick="showTab('tools')" class="tab-btn py-3 px-1 text-sm font-medium text-gray-400 hover:text-gray-200" data-tab="tools">
+                工具管理
+            </button>
         </div>
     </nav>
 
@@ -234,6 +237,44 @@
                 <div class="bg-gray-800 rounded-lg border border-gray-700 p-4 md:col-span-2">
                     <h3 class="font-semibold mb-4">原始指标</h3>
                     <pre id="rawMetrics" class="terminal text-xs bg-gray-900 p-3 rounded overflow-x-auto max-h-64">加载中...</pre>
+                </div>
+            </div>
+        </div>
+
+        <!-- Tools Tab -->
+        <div id="tab-tools" class="tab-content hidden fade-in">
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                <!-- Agent Selection -->
+                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                    <h3 class="font-semibold mb-3">选择 Agent</h3>
+                    <select id="toolsAgentSelect" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm" onchange="onToolsAgentChange()">
+                        <option value="">-- 选择 Agent --</option>
+                    </select>
+                    <div id="toolsAgentStatus" class="mt-4 text-sm text-gray-400">
+                        请选择一个 Agent 查看工具状态
+                    </div>
+                </div>
+
+                <!-- Available Tools -->
+                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                    <div class="flex justify-between items-center mb-3">
+                        <h3 class="font-semibold">可用工具</h3>
+                        <button onclick="refreshTools()" class="text-sm text-blue-400 hover:text-blue-300">刷新</button>
+                    </div>
+                    <div id="availableToolsList" class="space-y-2">
+                        <div class="text-gray-500 text-sm">加载中...</div>
+                    </div>
+                </div>
+
+                <!-- Operation Log -->
+                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                    <div class="flex justify-between items-center mb-3">
+                        <h3 class="font-semibold">操作日志</h3>
+                        <button onclick="clearToolsLog()" class="text-sm text-gray-400 hover:text-gray-300">清空</button>
+                    </div>
+                    <div id="toolsLog" class="terminal text-sm bg-gray-900 p-3 rounded h-64 overflow-y-auto">
+                        <div class="text-gray-500">等待操作...</div>
+                    </div>
                 </div>
             </div>
         </div>

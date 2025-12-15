@@ -162,6 +162,17 @@ func (c *Client) DeleteObject(ctx context.Context, objectKey string) error {
 	return c.client.RemoveObject(ctx, c.cfg.Bucket, objectKey, minio.RemoveObjectOptions{})
 }
 
+// DownloadToMemory 下载文件到内存
+func (c *Client) DownloadToMemory(ctx context.Context, objectKey string) ([]byte, error) {
+	obj, err := c.client.GetObject(ctx, c.cfg.Bucket, objectKey, minio.GetObjectOptions{})
+	if err != nil {
+		return nil, err
+	}
+	defer obj.Close()
+
+	return io.ReadAll(obj)
+}
+
 // GetBucket 获取 bucket 名称
 func (c *Client) GetBucket() string {
 	return c.cfg.Bucket
@@ -175,7 +186,7 @@ func printProgress(action string, current, total int64) {
 	percent := float64(current) / float64(total) * 100
 	barWidth := 30
 	filled := int(float64(barWidth) * float64(current) / float64(total))
-	
+
 	bar := ""
 	for i := 0; i < barWidth; i++ {
 		if i < filled {
@@ -184,9 +195,9 @@ func printProgress(action string, current, total int64) {
 			bar += "░"
 		}
 	}
-	
-	fmt.Printf("\r  %s: %s %.1f%% (%.2f/%.2f MB)", 
-		action, bar, percent, 
-		float64(current)/1024/1024, 
+
+	fmt.Printf("\r  %s: %s %.1f%% (%.2f/%.2f MB)",
+		action, bar, percent,
+		float64(current)/1024/1024,
 		float64(total)/1024/1024)
 }

@@ -134,7 +134,7 @@ cd relay
 
 > **注意**: Agent 和 CLI 使用机器唯一标识进行认证，无需配置 keyfile。同一台电脑始终使用相同密钥。
 
-### Relay config.json 示例（含 TLS 和认证）
+### Relay config.json 示例（含 TLS、认证和工具管理）
 
 ```json
 {
@@ -150,9 +150,18 @@ cd relay
     "enabled": true,
     "users_file": "users.json",
     "session_ttl_hours": 24
+  },
+  "minio": {
+    "endpoint": "minio-server:9000",
+    "access_key": "your-access-key",
+    "secret_key": "your-secret-key",
+    "bucket": "remote-manager",
+    "use_ssl": false
   }
 }
 ```
+
+> **注意**: `minio` 配置用于 Web 界面的工具管理功能，工具配置文件需上传到 MinIO 的 `tools/tools.json`。
 
 ## 环境变量
 
@@ -230,6 +239,7 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 - **命令执行** - 单目标/批量执行、实时输出
 - **历史记录** - 命令历史查看、搜索
 - **监控指标** - 连接统计、命令统计
+- **工具管理** - 部署工具的安装和删除
 
 启用认证后需要登录才能访问 Web UI。
 
@@ -242,6 +252,10 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 | `/api/me` | GET | 获取当前用户 |
 | `/api/agents` | GET | 获取 Agent 列表 |
 | `/api/history` | GET | 获取命令历史 |
+| `/api/tools` | GET | 获取可用工具列表 |
+| `/api/tools/install` | POST | 安装工具到指定 Agent |
+| `/api/tools/remove` | POST | 从指定 Agent 删除工具 |
+| `/api/tools/status` | GET | 获取 Agent 已安装工具 |
 | `/metrics` | GET | Prometheus 指标 |
 | `/health` | GET | 健康检查 |
 | `/ws/agent` | WS | Agent 连接 |
@@ -275,6 +289,17 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 | `7z --version` | 检查解压工具状态 |
 
 **支持的压缩格式**: zip, 7z, tar, gzip, bzip2, xz
+
+### 部署工具管理命令
+
+| 命令 | 说明 |
+|------|------|
+| `tools` / `tools list` | 列出可用的部署工具 |
+| `tools status` | 查看已安装工具状态 |
+| `tools install <name>` | 安装工具（nginx/jdk/python/mysql/winsw） |
+| `tools remove <name>` | 删除已安装的工具 |
+
+**可用工具**: nginx, winsw, jdk, python, mysql
 
 ### 代理链路命令（多跳转发）
 

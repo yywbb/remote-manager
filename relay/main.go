@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -24,6 +25,7 @@ import (
 	"remote-manager/pkg/history"
 	"remote-manager/pkg/logger"
 	"remote-manager/pkg/metrics"
+	minioutil "remote-manager/pkg/minio"
 	"remote-manager/pkg/policy"
 	"remote-manager/pkg/protocol"
 )
@@ -1079,6 +1081,130 @@ func main() {
 		}
 		cmds := server.history.GetCommands(limit)
 		json.NewEncoder(w).Encode(map[string]interface{}{"history": cmds})
+	}))
+
+	// 工具管理 API - 获取可用工具列表
+	http.HandleFunc("/api/tools", authMgr.Middleware(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		// 从 MinIO 读取工具配置
+		minioCfg := cfg.MinIO
+		if minioCfg.Endpoint == "" {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "MinIO not configured"})
+			return
+		}
+		minioClient, err := minioutil.NewClient(minioCfg)
+		if err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
+			return
+		}
+		ctx := context.Background()
+		data, err := minioClient.DownloadToMemory(ctx, "tools/tools.json")
+		if err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Failed to load tools config: " + err.Error()})
+			return
+		}
+		var toolsConfig map[string]interface{}
+		json.Unmarshal(data, &toolsConfig)
+		json.NewEncoder(w).Encode(toolsConfig)
+	}))
+
+	// 工具管理 API - 在指定 Agent 上安装工具
+	http.HandleFunc("/api/tools/install", authMgr.Middleware(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != "POST" {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Method not allowed"})
+			return
+		}
+		var req struct {
+			AgentID  string `json:"agent_id"`
+			ToolName string `json:"tool_name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Invalid request"})
+			return
+		}
+		// 通过 WebSocket 发送安装命令到 Agent
+		server.mu.RLock()
+		conn, ok := server.agents[req.AgentID]
+		server.mu.RUnlock()
+		if !ok {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Agent not found or offline"})
+			return
+		}
+		cmdID := fmt.Sprintf("tools-install-%d", time.Now().UnixNano())
+		msg := Message{
+			Type:  "exec",
+			CmdID: cmdID,
+			Cmd:   "tools install " + req.ToolName,
+		}
+		if err := conn.WriteJSON(msg); err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Failed to send command"})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "cmd_id": cmdID, "message": "Install command sent"})
+	}))
+
+	// 工具管理 API - 在指定 Agent 上删除工具
+	http.HandleFunc("/api/tools/remove", authMgr.Middleware(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != "POST" {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Method not allowed"})
+			return
+		}
+		var req struct {
+			AgentID  string `json:"agent_id"`
+			ToolName string `json:"tool_name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Invalid request"})
+			return
+		}
+		server.mu.RLock()
+		conn, ok := server.agents[req.AgentID]
+		server.mu.RUnlock()
+		if !ok {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Agent not found or offline"})
+			return
+		}
+		cmdID := fmt.Sprintf("tools-remove-%d", time.Now().UnixNano())
+		msg := Message{
+			Type:  "exec",
+			CmdID: cmdID,
+			Cmd:   "tools remove " + req.ToolName,
+		}
+		if err := conn.WriteJSON(msg); err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Failed to send command"})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "cmd_id": cmdID, "message": "Remove command sent"})
+	}))
+
+	// 工具管理 API - 获取指定 Agent 的已安装工具
+	http.HandleFunc("/api/tools/status", authMgr.Middleware(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		agentID := r.URL.Query().Get("agent_id")
+		if agentID == "" {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "agent_id required"})
+			return
+		}
+		server.mu.RLock()
+		conn, ok := server.agents[agentID]
+		server.mu.RUnlock()
+		if !ok {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Agent not found or offline"})
+			return
+		}
+		cmdID := fmt.Sprintf("tools-status-%d", time.Now().UnixNano())
+		msg := Message{
+			Type:  "exec",
+			CmdID: cmdID,
+			Cmd:   "tools status",
+		}
+		if err := conn.WriteJSON(msg); err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Failed to send command"})
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "cmd_id": cmdID, "message": "Status command sent"})
 	}))
 
 	// 文件下载服务

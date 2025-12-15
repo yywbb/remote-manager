@@ -114,6 +114,7 @@ function showTab(tabName) {
     if (tabName === 'dashboard') refreshAgents();
     if (tabName === 'history') refreshHistory();
     if (tabName === 'metrics') refreshMetrics();
+    if (tabName === 'tools') refreshTools();
 }
 
 // WebSocket connection
@@ -530,6 +531,164 @@ function showAgentMenu(agentId) {
 // Update time
 function updateServerTime() {
     document.getElementById('serverTime').textContent = new Date().toLocaleTimeString('zh-CN');
+}
+
+// Tools Management
+let availableTools = [];
+
+function refreshTools() {
+    fetch(API_BASE + '/api/tools')
+        .then(r => r.json())
+        .then(data => {
+            if (data.error) {
+                document.getElementById('availableToolsList').innerHTML = 
+                    `<div class="text-red-400 text-sm">${escapeHtml(data.error)}</div>`;
+                return;
+            }
+            availableTools = data.tools || [];
+            renderAvailableTools();
+        })
+        .catch(err => {
+            document.getElementById('availableToolsList').innerHTML = 
+                `<div class="text-red-400 text-sm">加载失败</div>`;
+        });
+    
+    // Update agent select
+    updateToolsAgentSelect();
+}
+
+function updateToolsAgentSelect() {
+    const select = document.getElementById('toolsAgentSelect');
+    const currentValue = select.value;
+    
+    select.innerHTML = '<option value="">-- 选择 Agent --</option>' +
+        agents.filter(a => a.status === 'online').map(a => 
+            `<option value="${a.id}" ${a.id === currentValue ? 'selected' : ''}>${escapeHtml(a.id)}</option>`
+        ).join('');
+}
+
+function renderAvailableTools() {
+    const container = document.getElementById('availableToolsList');
+    if (availableTools.length === 0) {
+        container.innerHTML = '<div class="text-gray-500 text-sm">暂无可用工具</div>';
+        return;
+    }
+    
+    const selectedAgent = document.getElementById('toolsAgentSelect').value;
+    
+    container.innerHTML = availableTools.map(tool => `
+        <div class="bg-gray-700 rounded p-3">
+            <div class="flex justify-between items-start">
+                <div>
+                    <div class="font-medium">${escapeHtml(tool.display_name || tool.name)}</div>
+                    <div class="text-xs text-gray-400">v${escapeHtml(tool.version)} · ${escapeHtml(tool.description || '')}</div>
+                    <div class="text-xs text-gray-500 mt-1">
+                        类型: ${tool.type === 'binary' ? '可执行文件' : '压缩包'}
+                    </div>
+                </div>
+                <button onclick="installTool('${tool.name}')" 
+                    class="bg-blue-600 hover:bg-blue-700 px-3 py-1 rounded text-xs ${!selectedAgent ? 'opacity-50 cursor-not-allowed' : ''}"
+                    ${!selectedAgent ? 'disabled' : ''}>
+                    安装
+                </button>
+            </div>
+        </div>
+    `).join('');
+}
+
+function onToolsAgentChange() {
+    const agentId = document.getElementById('toolsAgentSelect').value;
+    renderAvailableTools();
+    
+    if (agentId) {
+        appendToolsLog(`选择 Agent: ${agentId}`, 'text-blue-400');
+        // 查询 Agent 的工具状态
+        fetch(API_BASE + `/api/tools/status?agent_id=${encodeURIComponent(agentId)}`)
+            .then(r => r.json())
+            .then(data => {
+                if (data.success) {
+                    appendToolsLog('已发送状态查询命令...', 'text-gray-400');
+                } else if (data.error) {
+                    appendToolsLog(`错误: ${data.error}`, 'text-red-400');
+                }
+            })
+            .catch(() => {});
+    }
+}
+
+function installTool(toolName) {
+    const agentId = document.getElementById('toolsAgentSelect').value;
+    if (!agentId) {
+        appendToolsLog('请先选择 Agent', 'text-yellow-400');
+        return;
+    }
+    
+    appendToolsLog(`正在安装 ${toolName} 到 ${agentId}...`, 'text-blue-400');
+    
+    fetch(API_BASE + '/api/tools/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent_id: agentId, tool_name: toolName })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            appendToolsLog(`安装命令已发送 (${data.cmd_id})`, 'text-green-400');
+        } else {
+            appendToolsLog(`安装失败: ${data.error}`, 'text-red-400');
+        }
+    })
+    .catch(err => {
+        appendToolsLog(`请求失败: ${err}`, 'text-red-400');
+    });
+}
+
+function removeTool(toolName) {
+    const agentId = document.getElementById('toolsAgentSelect').value;
+    if (!agentId) {
+        appendToolsLog('请先选择 Agent', 'text-yellow-400');
+        return;
+    }
+    
+    if (!confirm(`确定要从 ${agentId} 删除 ${toolName}？`)) return;
+    
+    appendToolsLog(`正在删除 ${toolName}...`, 'text-yellow-400');
+    
+    fetch(API_BASE + '/api/tools/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent_id: agentId, tool_name: toolName })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            appendToolsLog(`删除命令已发送`, 'text-green-400');
+        } else {
+            appendToolsLog(`删除失败: ${data.error}`, 'text-red-400');
+        }
+    })
+    .catch(err => {
+        appendToolsLog(`请求失败: ${err}`, 'text-red-400');
+    });
+}
+
+function appendToolsLog(text, className = '') {
+    const log = document.getElementById('toolsLog');
+    const firstChild = log.firstElementChild;
+    if (firstChild && firstChild.textContent === '等待操作...') {
+        log.innerHTML = '';
+    }
+    
+    const time = new Date().toLocaleTimeString('zh-CN');
+    const div = document.createElement('div');
+    div.className = className;
+    div.textContent = `[${time}] ${text}`;
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+}
+
+function clearToolsLog() {
+    document.getElementById('toolsLog').innerHTML = '<div class="text-gray-500">等待操作...</div>';
 }
 
 // Initialize

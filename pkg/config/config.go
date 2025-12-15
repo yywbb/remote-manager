@@ -33,6 +33,7 @@ type RelayConfig struct {
 		AuditFile   string `json:"audit_file"`
 		MaxAuditLog int    `json:"max_audit_log"`
 	} `json:"policy"`
+	MinIO MinIOConfig `json:"minio"`
 }
 
 // MinIOConfig MinIO 配置

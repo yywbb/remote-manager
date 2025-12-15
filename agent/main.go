@@ -35,6 +35,7 @@ import (
 	minioutil "remote-manager/pkg/minio"
 	"remote-manager/pkg/protocol"
 	"remote-manager/pkg/proxy"
+	"remote-manager/pkg/tools"
 )
 
 // 使用公共协议定义
@@ -396,6 +397,16 @@ func (a *Agent) handleCommand(msg *Message) map[string]interface{} {
 	// 检查解压工具状态
 	case cmdLower == "7z --version" || cmdLower == "7z -v":
 		return a.checkArchiveTool()
+
+	// 部署工具管理命令
+	case cmdLower == "tools list" || cmdLower == "tools":
+		return a.handleToolsList()
+	case cmdLower == "tools status":
+		return a.handleToolsStatus()
+	case strings.HasPrefix(cmdLower, "tools install "):
+		return a.handleToolsInstall(parts)
+	case strings.HasPrefix(cmdLower, "tools remove "):
+		return a.handleToolsRemove(parts)
 
 	// 读取文件并返回 base64 编码（用于代理下载）
 	case strings.HasPrefix(cmdLower, "base64_file "):
@@ -767,6 +778,169 @@ func (a *Agent) initArchiveTool() map[string]interface{} {
 		"stdout":     fmt.Sprintf("7za.exe downloaded successfully.\nVersion: %s\nPath: %s\n", version, archive.GetToolPath()),
 		"returncode": 0,
 	}
+}
+
+// handleToolsList 列出可用的部署工具
+func (a *Agent) handleToolsList() map[string]interface{} {
+	if err := a.initMinIO(); err != nil {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("MinIO init failed: %v\n", err),
+			"returncode": 1,
+		}
+	}
+
+	mgr := tools.NewManager(tools.GetToolsDir(), a.minioClient)
+	ctx := context.Background()
+
+	available, err := mgr.ListAvailable(ctx)
+	if err != nil {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("Load tools config failed: %v\n", err),
+			"returncode": 1,
+		}
+	}
+
+	var sb strings.Builder
+	sb.WriteString("Available Tools:\n")
+	sb.WriteString("----------------\n")
+	for _, t := range available {
+		installed := ""
+		if mgr.IsInstalled(t.Name) {
+			installed = " [installed]"
+		}
+		sb.WriteString(fmt.Sprintf("  %-12s %s (v%s)%s\n", t.Name, t.Description, t.Version, installed))
+	}
+	sb.WriteString("\nUsage: tools install <name>\n")
+
+	return map[string]interface{}{
+		"success":    true,
+		"stdout":     sb.String(),
+		"returncode": 0,
+	}
+}
+
+// handleToolsStatus 显示已安装工具状态
+func (a *Agent) handleToolsStatus() map[string]interface{} {
+	mgr := tools.NewManager(tools.GetToolsDir(), nil)
+
+	installed, err := mgr.ListInstalled()
+	if err != nil {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("Load installed config failed: %v\n", err),
+			"returncode": 1,
+		}
+	}
+
+	if len(installed) == 0 {
+		return map[string]interface{}{
+			"success":    true,
+			"stdout":     "No tools installed.\nRun 'tools list' to see available tools.\n",
+			"returncode": 0,
+		}
+	}
+
+	var sb strings.Builder
+	sb.WriteString("Installed Tools:\n")
+	sb.WriteString("----------------\n")
+	for _, t := range installed {
+		sb.WriteString(fmt.Sprintf("  %-12s v%-8s  %s\n", t.Name, t.Version, t.Path))
+		sb.WriteString(fmt.Sprintf("               installed: %s\n", t.Installed))
+	}
+
+	return map[string]interface{}{
+		"success":    true,
+		"stdout":     sb.String(),
+		"returncode": 0,
+	}
+}
+
+// handleToolsInstall 安装部署工具
+func (a *Agent) handleToolsInstall(parts []string) map[string]interface{} {
+	if len(parts) < 3 {
+		return map[string]interface{}{
+			"stderr":     "Usage: tools install <name>\n",
+			"returncode": 1,
+		}
+	}
+
+	toolName := parts[2]
+
+	if err := a.initMinIO(); err != nil {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("MinIO init failed: %v\n", err),
+			"returncode": 1,
+		}
+	}
+
+	mgr := tools.NewManager(tools.GetToolsDir(), a.minioClient)
+	ctx := context.Background()
+
+	// 创建适配器来使用 archive.Archiver
+	var archiver tools.Archiver
+	if a.archiver.IsToolAvailable() {
+		archiver = &archiverAdapter{a.archiver}
+	}
+
+	if err := mgr.Install(ctx, toolName, archiver); err != nil {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("Install failed: %v\n", err),
+			"returncode": 1,
+		}
+	}
+
+	return map[string]interface{}{
+		"success":    true,
+		"stdout":     fmt.Sprintf("%s installed successfully.\n", toolName),
+		"returncode": 0,
+	}
+}
+
+// handleToolsRemove 删除已安装的工具
+func (a *Agent) handleToolsRemove(parts []string) map[string]interface{} {
+	if len(parts) < 3 {
+		return map[string]interface{}{
+			"stderr":     "Usage: tools remove <name>\n",
+			"returncode": 1,
+		}
+	}
+
+	toolName := parts[2]
+	mgr := tools.NewManager(tools.GetToolsDir(), nil)
+
+	if err := mgr.Remove(toolName); err != nil {
+		return map[string]interface{}{
+			"stderr":     fmt.Sprintf("Remove failed: %v\n", err),
+			"returncode": 1,
+		}
+	}
+
+	return map[string]interface{}{
+		"success":    true,
+		"stdout":     fmt.Sprintf("%s removed successfully.\n", toolName),
+		"returncode": 0,
+	}
+}
+
+// archiverAdapter 适配 archive.Archiver 到 tools.Archiver 接口
+type archiverAdapter struct {
+	archiver *archive.Archiver
+}
+
+func (a *archiverAdapter) Extract(archivePath, destDir, password string) (*tools.ArchiveResult, error) {
+	result, err := a.archiver.Extract(archivePath, destDir, password)
+	if err != nil {
+		return nil, err
+	}
+	return &tools.ArchiveResult{
+		Success:    result.Success,
+		Output:     result.Output,
+		Error:      result.Error,
+		ReturnCode: result.ReturnCode,
+	}, nil
+}
+
+func (a *archiverAdapter) IsToolAvailable() bool {
+	return a.archiver.IsToolAvailable()
 }
 
 // handleProxyExec 处理代理执行请求，转发命令到另一个 Relay 服务器的 Agent

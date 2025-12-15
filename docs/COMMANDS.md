@@ -437,6 +437,73 @@ compress mydir secret.zip --password=123456
 
 ---
 
+## 部署工具管理命令
+
+管理常用的部署工具（nginx、winsw、jdk、python、mysql 等），从 MinIO 下载安装到 Agent。
+
+### tools / tools list - 列出可用工具
+
+```bash
+tools
+tools list
+```
+
+显示所有可用的部署工具及其安装状态。
+
+---
+
+### tools status - 查看已安装工具
+
+```bash
+tools status
+```
+
+显示已安装工具的详细信息（版本、路径、安装时间）。
+
+---
+
+### tools install - 安装工具
+
+```bash
+tools install <工具名>
+```
+
+**示例：**
+```bash
+tools install nginx    # 安装 nginx
+tools install jdk      # 安装 JDK
+tools install winsw    # 安装 WinSW
+```
+
+**注意：** 安装压缩包类型的工具需要先初始化 7za.exe（`7z --init`）。
+
+---
+
+### tools remove - 删除已安装工具
+
+```bash
+tools remove <工具名>
+```
+
+**示例：**
+```bash
+tools remove nginx
+```
+
+---
+
+### 可用工具列表
+
+| 工具名 | 类型 | 描述 |
+|--------|------|------|
+| `nginx` | 压缩包 | Web服务器/反向代理 |
+| `winsw` | 可执行文件 | Windows服务包装器 |
+| `jdk` | 压缩包 | Java开发环境 |
+| `python` | 压缩包 | Python嵌入式版本 |
+| `mysql` | 压缩包 | MySQL数据库 |
+
+---
+
 ## 其他命令
 
 ### echo - 输出文本

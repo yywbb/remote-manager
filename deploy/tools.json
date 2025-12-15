@@ -1,0 +1,52 @@
+{
+  "tools": [
+    {
+      "name": "7za",
+      "display_name": "7-Zip",
+      "minio_key": "tools/7za.exe",
+      "type": "binary",
+      "version": "23.01",
+      "description": "压缩解压工具"
+    },
+    {
+      "name": "nginx",
+      "display_name": "Nginx",
+      "minio_key": "tools/nginx-1.24.0.zip",
+      "type": "archive",
+      "version": "1.24.0",
+      "description": "Web服务器/反向代理"
+    },
+    {
+      "name": "winsw",
+      "display_name": "WinSW",
+      "minio_key": "tools/winsw-3.0.0.exe",
+      "type": "binary",
+      "version": "3.0.0",
+      "description": "Windows服务包装器"
+    },
+    {
+      "name": "jdk",
+      "display_name": "OpenJDK",
+      "minio_key": "tools/jdk-17.zip",
+      "type": "archive",
+      "version": "17",
+      "description": "Java开发环境"
+    },
+    {
+      "name": "python",
+      "display_name": "Python Embed",
+      "minio_key": "tools/python-3.11-embed.zip",
+      "type": "archive",
+      "version": "3.11",
+      "description": "Python嵌入式版本"
+    },
+    {
+      "name": "mysql",
+      "display_name": "MySQL",
+      "minio_key": "tools/mysql-8.0.zip",
+      "type": "archive",
+      "version": "8.0",
+      "description": "MySQL数据库"
+    }
+  ]
+}
