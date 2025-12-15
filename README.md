@@ -433,6 +433,26 @@ compress D:\mydir secret.zip --password=mypassword
 2. **公钥认证** - 注册后自动使用公钥认证
 3. **密钥生成** - 使用 `crypto/rand` 密码学安全随机数
 4. **文件限制** - 单文件最大 500MB（通过 MinIO 传输）
+5. **授权分离** - Agent 和 CLI 使用独立的密钥类型，互不通用
+
+### 授权分离机制
+
+Agent 和 CLI 的密钥分开管理，防止 Agent 被利用来执行 CLI 操作：
+
+- **Agent 密钥** - 类型为 `agent`，只能用于 Agent 连接
+- **CLI 密钥** - 类型为 `cli`，只能用于 CLI 连接
+
+即使攻击者获取了 Agent 的密钥，也无法使用该密钥作为 CLI 连接服务器操作其他 Agent。
+
+`trusted_keys.json` 示例：
+```json
+{
+  "keys": [
+    {"key": "abc123...", "name": "agent-001", "type": "agent", "ip": "192.168.1.100", "created_at": "2024-01-15 10:00:00"},
+    {"key": "def456...", "name": "cli-local", "type": "cli", "ip": "10.0.0.50", "created_at": "2024-01-15 10:05:00"}
+  ]
+}
+```
 
 ## 数据文件
 

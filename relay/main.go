@@ -96,32 +96,32 @@ func (s *RelayServer) saveTrustedKeys() {
 	os.WriteFile(s.keysFile, data, 0600)
 }
 
-// checkClientKey 验证客户端公钥是否受信任
-func (s *RelayServer) checkClientKey(key string) bool {
+// checkClientKey 验证客户端公钥是否受信任（需匹配类型）
+func (s *RelayServer) checkClientKey(key, keyType string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, k := range s.trustedKeys {
-		if k.Key == key {
+		if k.Key == key && k.Type == keyType {
 			return true
 		}
 	}
 	return false
 }
 
-// registerKey 注册新的客户端公钥
-func (s *RelayServer) registerKey(key, name string) {
+// registerKey 注册新的客户端公钥（区分类型，记录 IP）
+func (s *RelayServer) registerKey(key, name, keyType, ip string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, k := range s.trustedKeys {
-		if k.Key == key {
+		if k.Key == key && k.Type == keyType {
 			return
 		}
 	}
 	s.trustedKeys = append(s.trustedKeys, TrustedKey{
-		Key: key, Name: name, CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
+		Key: key, Name: name, Type: keyType, IP: ip, CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
 	})
 	s.saveTrustedKeys()
-	s.log.Info("Registered key", map[string]interface{}{"name": name, "key_prefix": key[:16]})
+	s.log.Info("Registered key", map[string]interface{}{"name": name, "type": keyType, "ip": ip, "key_prefix": key[:16]})
 }
 
 // handleAgent 处理 Agent 的 WebSocket 连接
@@ -140,6 +140,12 @@ func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadDeadline(time.Time{})
 
+	// 获取客户端 IP
+	clientIP := r.RemoteAddr
+	if idx := strings.LastIndex(clientIP, ":"); idx != -1 {
+		clientIP = clientIP[:idx]
+	}
+
 	authenticated := false
 	if auth.APIKey == s.apiKey {
 		authenticated = true
@@ -148,9 +154,9 @@ func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
 			if name == "" {
 				name = auth.AgentID
 			}
-			s.registerKey(auth.ClientKey, name)
+			s.registerKey(auth.ClientKey, name, protocol.KeyTypeAgent, clientIP)
 		}
-	} else if auth.ClientKey != "" && s.checkClientKey(auth.ClientKey) {
+	} else if auth.ClientKey != "" && s.checkClientKey(auth.ClientKey, protocol.KeyTypeAgent) {
 		authenticated = true
 	}
 
@@ -258,6 +264,12 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 	}
 	conn.SetReadDeadline(time.Time{})
 
+	// 获取客户端 IP
+	clientIP := r.RemoteAddr
+	if idx := strings.LastIndex(clientIP, ":"); idx != -1 {
+		clientIP = clientIP[:idx]
+	}
+
 	authenticated := false
 	// 1. 检查 API Key
 	if auth.APIKey == s.apiKey {
@@ -267,11 +279,11 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 			if name == "" {
 				name = "client"
 			}
-			s.registerKey(auth.ClientKey, name)
+			s.registerKey(auth.ClientKey, name, protocol.KeyTypeCLI, clientIP)
 		}
 	}
-	// 2. 检查已注册的客户端密钥
-	if !authenticated && auth.ClientKey != "" && s.checkClientKey(auth.ClientKey) {
+	// 2. 检查已注册的客户端密钥（必须是 CLI 类型）
+	if !authenticated && auth.ClientKey != "" && s.checkClientKey(auth.ClientKey, protocol.KeyTypeCLI) {
 		authenticated = true
 	}
 	// 3. 检查 Web UI 登录 session（通过 Cookie）

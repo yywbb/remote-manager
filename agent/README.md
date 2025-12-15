@@ -38,3 +38,10 @@ remote-agent.exe -server http://115.190.85.224:8831 -client-key YOUR_CLIENT_KEY
 本地电脑 ──> 云服务器 ──> 部署电脑
             (中转)      (运行 Agent)
 ```
+
+## 安全说明
+
+- Agent 首次使用 API Key 连接时会自动注册密钥，类型为 `agent`
+- 注册后无需再提供 API Key，自动使用公钥认证
+- Agent 密钥只能用于 Agent 连接，无法作为 CLI 使用
+- 密钥基于机器唯一标识生成，同一台电脑始终使用相同密钥

@@ -103,10 +103,18 @@ type Message struct {
 	OriginClient string   `json:"origin_client,omitempty"` // 原始客户端标识
 }
 
+// KeyType 密钥类型
+const (
+	KeyTypeAgent = "agent"
+	KeyTypeCLI   = "cli"
+)
+
 // TrustedKey 受信任的客户端公钥
 type TrustedKey struct {
 	Key       string `json:"key"`
 	Name      string `json:"name"`
+	Type      string `json:"type"` // agent 或 cli
+	IP        string `json:"ip"`   // 注册时的客户端 IP
 	CreatedAt string `json:"created_at"`
 }
 
