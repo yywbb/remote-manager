@@ -80,9 +80,16 @@ func NewManager(cfg *Config) *Manager {
 		m.sessionTTL = 24 * time.Hour
 	}
 	m.loadUsers()
-	// 如果没有用户，创建默认管理员
+	// 如果没有用户，创建默认管理员（生成随机密码）
 	if len(m.users) == 0 && m.enabled {
-		m.CreateUser("admin", "admin123", "admin")
+		randomPass := generateRandomPassword(16)
+		m.CreateUser("admin", randomPass, "admin")
+		fmt.Printf("\n========================================\n")
+		fmt.Printf("  首次启动，已创建管理员账号\n")
+		fmt.Printf("  用户名: admin\n")
+		fmt.Printf("  密码: %s\n", randomPass)
+		fmt.Printf("  请立即登录并修改密码！\n")
+		fmt.Printf("========================================\n\n")
 	}
 	// 启动会话清理
 	go m.cleanupSessions()
@@ -117,6 +124,17 @@ func (m *Manager) saveUsers() {
 	}
 	data, _ := json.MarshalIndent(m.users, "", "  ")
 	os.WriteFile(m.usersFile, data, 0600)
+}
+
+// generateRandomPassword 生成随机密码
+func generateRandomPassword(length int) string {
+	const chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*"
+	bytes := make([]byte, length)
+	rand.Read(bytes)
+	for i := range bytes {
+		bytes[i] = chars[int(bytes[i])%len(chars)]
+	}
+	return string(bytes)
 }
 
 // HashPassword 密码哈希

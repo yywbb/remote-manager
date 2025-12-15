@@ -37,6 +37,7 @@ func (h *ToolsAPIHandler) RegisterRoutes() {
 	http.HandleFunc("/api/tools/upload", h.authMgr.Middleware(h.handleUpload))
 	http.HandleFunc("/api/tools/delete", h.authMgr.Middleware(h.handleDelete))
 	http.HandleFunc("/api/tools/status", h.authMgr.Middleware(h.handleStatus))
+	http.HandleFunc("/api/tools/download", h.authMgr.Middleware(h.handleDownload))
 }
 
 // handleList 获取工具列表
@@ -297,4 +298,34 @@ func (h *ToolsAPIHandler) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "cmd_id": cmdID, "message": "Status command sent"})
+}
+
+// handleDownload 获取工具下载链接
+func (h *ToolsAPIHandler) handleDownload(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	filename := r.URL.Query().Get("file")
+	if filename == "" {
+		json.NewEncoder(w).Encode(map[string]interface{}{"error": "file parameter required"})
+		return
+	}
+
+	if h.minioCfg.Endpoint == "" {
+		json.NewEncoder(w).Encode(map[string]interface{}{"error": "MinIO not configured"})
+		return
+	}
+	minioClient, err := minioutil.NewClient(h.minioCfg)
+	if err != nil {
+		json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
+		return
+	}
+
+	ctx := context.Background()
+	objectKey := "tools/" + filename
+	presignedURL, err := minioClient.GetPresignedDownloadURL(ctx, objectKey, 10*time.Minute)
+	if err != nil {
+		json.NewEncoder(w).Encode(map[string]interface{}{"error": "Generate download URL failed: " + err.Error()})
+		return
+	}
+
+	json.NewEncoder(w).Encode(map[string]interface{}{"url": presignedURL, "filename": filename})
 }

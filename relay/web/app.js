@@ -626,6 +626,13 @@ function updateToolsAgentSelect() {
         ).join('');
 }
 
+function formatFileSize(bytes) {
+    if (!bytes) return '';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+}
+
 function renderAvailableTools() {
     const container = document.getElementById('availableToolsList');
     if (availableTools.length === 0) {
@@ -642,11 +649,15 @@ function renderAvailableTools() {
                     <div class="font-medium">${escapeHtml(tool.display_name || tool.name)}</div>
                     <div class="text-xs text-gray-400">${escapeHtml(tool.description || tool.file || '')}</div>
                     <div class="text-xs text-gray-500 mt-1">
-                        ${tool.size ? `大小: ${(tool.size / 1024).toFixed(1)} KB` : ''}
+                        ${tool.size ? `大小: ${formatFileSize(tool.size)}` : ''}
                         ${tool.created_at ? ` · ${tool.created_at}` : ''}
                     </div>
                 </div>
                 <div class="flex space-x-2">
+                    <button onclick="downloadTool('${tool.file}')" 
+                        class="bg-gray-600 hover:bg-gray-500 px-3 py-1 rounded text-xs">
+                        下载
+                    </button>
                     <button onclick="installTool('${tool.name}')" 
                         class="bg-blue-600 hover:bg-blue-700 px-3 py-1 rounded text-xs ${!selectedAgent ? 'opacity-50 cursor-not-allowed' : ''}"
                         ${!selectedAgent ? 'disabled' : ''}>
@@ -806,6 +817,28 @@ function uploadTool() {
     .catch(err => {
         appendToolsLog(`上传失败: ${err.message}`, 'text-red-400');
     });
+}
+
+function downloadTool(filename) {
+    if (!filename) {
+        appendToolsLog('文件名为空，无法下载', 'text-red-400');
+        return;
+    }
+    appendToolsLog(`正在获取下载链接: ${filename}...`, 'text-blue-400');
+    
+    fetch(API_BASE + '/api/tools/download?file=' + encodeURIComponent(filename))
+        .then(r => r.json())
+        .then(data => {
+            if (data.error) {
+                appendToolsLog(`下载失败: ${data.error}`, 'text-red-400');
+            } else if (data.url) {
+                appendToolsLog(`开始下载: ${filename}`, 'text-green-400');
+                window.open(data.url, '_blank');
+            }
+        })
+        .catch(err => {
+            appendToolsLog(`下载失败: ${err.message}`, 'text-red-400');
+        });
 }
 
 function deleteTool(toolName) {
