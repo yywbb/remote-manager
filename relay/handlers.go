@@ -1,0 +1,284 @@
+// WebSocket 连接处理
+
+package main
+
+import (
+	"net/http"
+	"strings"
+	"time"
+
+	"remote-manager/pkg/agent"
+	"remote-manager/pkg/protocol"
+)
+
+// handleAgent 处理 Agent 的 WebSocket 连接
+func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
+	conn, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+
+	var auth Message
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if err := conn.ReadJSON(&auth); err != nil {
+		conn.WriteJSON(Message{Error: "Auth timeout"})
+		return
+	}
+	conn.SetReadDeadline(time.Time{})
+
+	clientIP := r.RemoteAddr
+	if idx := strings.LastIndex(clientIP, ":"); idx != -1 {
+		clientIP = clientIP[:idx]
+	}
+
+	authenticated := false
+	if auth.APIKey == s.apiKey {
+		authenticated = true
+		if auth.ClientKey != "" {
+			name := auth.KeyName
+			if name == "" {
+				name = auth.AgentID
+			}
+			s.registerKey(auth.ClientKey, name, protocol.KeyTypeAgent, clientIP)
+		}
+	} else if auth.ClientKey != "" && s.checkClientKey(auth.ClientKey, protocol.KeyTypeAgent) {
+		authenticated = true
+	}
+
+	if !authenticated {
+		conn.WriteJSON(Message{Error: "Unauthorized"})
+		s.metrics.AuthFailures.Inc()
+		s.log.Warn("Agent auth failed", map[string]interface{}{"agent_id": auth.AgentID})
+		return
+	}
+
+	agentID := auth.AgentID
+	if agentID == "" {
+		agentID = "default"
+	}
+
+	s.mu.Lock()
+	s.agents[agentID] = conn
+	s.mu.Unlock()
+
+	s.agentMgr.Register(&agent.Info{
+		ID: agentID, Hostname: auth.Hostname, OS: auth.OS, Arch: auth.Arch,
+		Version: auth.Version, Group: auth.Group, Tags: auth.Tags,
+	})
+
+	s.metrics.TotalAgentConn.Inc()
+	s.metrics.AgentsOnline.Inc()
+	conn.WriteJSON(Message{Type: "connected", AgentID: agentID})
+	s.log.Info("Agent connected", map[string]interface{}{"agent_id": agentID, "hostname": auth.Hostname})
+
+	conn.SetReadDeadline(time.Now().Add(120 * time.Second))
+	conn.SetPongHandler(func(string) error {
+		conn.SetReadDeadline(time.Now().Add(120 * time.Second))
+		return nil
+	})
+
+	defer func() {
+		s.mu.Lock()
+		delete(s.agents, agentID)
+		s.mu.Unlock()
+		s.agentMgr.SetOffline(agentID)
+		s.metrics.AgentsOnline.Dec()
+		s.log.Info("Agent disconnected", map[string]interface{}{"agent_id": agentID})
+	}()
+
+	for {
+		var msg Message
+		if err := conn.ReadJSON(&msg); err != nil {
+			break
+		}
+		conn.SetReadDeadline(time.Now().Add(120 * time.Second))
+		switch msg.Type {
+		case "result":
+			s.mu.RLock()
+			ch, ok := s.pending[msg.CmdID]
+			s.mu.RUnlock()
+			if ok {
+				ch <- &msg
+			}
+		case "file_result":
+			s.mu.RLock()
+			ch, ok := s.pending[msg.TransferID]
+			s.mu.RUnlock()
+			if ok {
+				ch <- &msg
+			}
+		case "chunk_result":
+			s.mu.RLock()
+			ch, ok := s.pending[msg.TransferID]
+			s.mu.RUnlock()
+			if ok {
+				ch <- &msg
+			}
+		case "file_upload":
+			s.mu.Lock()
+			s.files[msg.TransferID] = &msg
+			s.mu.Unlock()
+		case "ping":
+			conn.WriteJSON(Message{Type: "pong"})
+		}
+	}
+}
+
+// handleClient 处理客户端的 WebSocket 连接
+func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
+	conn, err := s.upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+
+	var auth Message
+	conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if err := conn.ReadJSON(&auth); err != nil {
+		conn.WriteJSON(Message{Error: "Auth timeout"})
+		return
+	}
+	conn.SetReadDeadline(time.Time{})
+
+	clientIP := r.RemoteAddr
+	if idx := strings.LastIndex(clientIP, ":"); idx != -1 {
+		clientIP = clientIP[:idx]
+	}
+
+	authenticated := false
+	if auth.APIKey == s.apiKey {
+		authenticated = true
+		if auth.ClientKey != "" {
+			name := auth.KeyName
+			if name == "" {
+				name = "client"
+			}
+			s.registerKey(auth.ClientKey, name, protocol.KeyTypeCLI, clientIP)
+		}
+	}
+	if !authenticated && auth.ClientKey != "" && s.checkClientKey(auth.ClientKey, protocol.KeyTypeCLI) {
+		authenticated = true
+	}
+	if !authenticated && s.auth != nil {
+		if cookie, err := r.Cookie("rm_session"); err == nil {
+			if _, valid := s.auth.ValidateSession(cookie.Value); valid {
+				authenticated = true
+			}
+		}
+	}
+	if !authenticated && s.auth == nil {
+		authenticated = true
+	}
+
+	if !authenticated {
+		conn.WriteJSON(Message{Error: "Unauthorized"})
+		s.metrics.AuthFailures.Inc()
+		s.log.Warn("Client auth failed")
+		return
+	}
+
+	s.metrics.TotalClientConn.Inc()
+	s.metrics.ClientsOnline.Inc()
+	conn.WriteJSON(Message{Type: "connected"})
+	s.log.Info("Client connected")
+
+	for {
+		var msg Message
+		if err := conn.ReadJSON(&msg); err != nil {
+			break
+		}
+		switch msg.Type {
+		case "exec":
+			go s.handleExec(conn, &msg)
+		case "proxy_exec":
+			go s.handleProxyExec(conn, &msg)
+		case "batch_exec":
+			go s.handleBatchExec(conn, &msg)
+		case "list_agents":
+			s.mu.RLock()
+			agents := make([]string, 0, len(s.agents))
+			for id := range s.agents {
+				agents = append(agents, id)
+			}
+			s.mu.RUnlock()
+			conn.WriteJSON(Message{Type: "agents", Agents: agents})
+		case "agents_detail":
+			agentList := s.agentMgr.List()
+			details := make([]map[string]interface{}, 0, len(agentList))
+			for _, a := range agentList {
+				s.mu.RLock()
+				_, online := s.agents[a.ID]
+				s.mu.RUnlock()
+				if online {
+					a.Status = "online"
+				}
+				details = append(details, map[string]interface{}{
+					"id": a.ID, "name": a.Name, "group": a.Group, "tags": a.Tags,
+					"hostname": a.Hostname, "os": a.OS, "status": a.Status,
+					"connected_at": a.ConnectedAt, "last_seen_at": a.LastSeenAt,
+				})
+			}
+			conn.WriteJSON(Message{Type: "agents_detail", Results: map[string]interface{}{"agents": details}})
+		case "set_group":
+			s.agentMgr.SetGroup(msg.TargetID, msg.Group)
+			conn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Result: map[string]interface{}{"success": true}})
+		case "add_tag":
+			if len(msg.Tags) > 0 {
+				s.agentMgr.AddTag(msg.TargetID, msg.Tags[0])
+			}
+			conn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Result: map[string]interface{}{"success": true}})
+		case "remove_tag":
+			if len(msg.Tags) > 0 {
+				s.agentMgr.RemoveTag(msg.TargetID, msg.Tags[0])
+			}
+			conn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Result: map[string]interface{}{"success": true}})
+		case "get_history":
+			limit := msg.Limit
+			if limit <= 0 {
+				limit = 50
+			}
+			cmds := s.history.GetCommands(limit)
+			historyData := make([]interface{}, len(cmds))
+			for i, cmd := range cmds {
+				historyData[i] = cmd
+			}
+			conn.WriteJSON(Message{Type: "history", History: historyData})
+		case "file_upload":
+			s.mu.Lock()
+			s.files[msg.TransferID] = &msg
+			s.mu.Unlock()
+			conn.WriteJSON(Message{Type: "file_uploaded", TransferID: msg.TransferID})
+		case "file_to_agent":
+			go s.handleFileToAgent(conn, &msg)
+		case "file_chunk":
+			go s.handleFileChunk(conn, &msg)
+		case "minio_download":
+			go s.handleMinIOTransfer(conn, &msg, "minio_download")
+		case "minio_upload":
+			go s.handleMinIOTransfer(conn, &msg, "minio_upload")
+		case "agent_update":
+			go s.handleMinIOTransfer(conn, &msg, "agent_update")
+		case "proxy_upload":
+			go s.handleProxyFileTransfer(conn, &msg, "proxy_upload")
+		case "proxy_download":
+			go s.handleProxyFileTransfer(conn, &msg, "proxy_download")
+		case "file_download":
+			s.mu.RLock()
+			file, ok := s.files[msg.TransferID]
+			s.mu.RUnlock()
+			if ok {
+				conn.WriteJSON(Message{Type: "file_data", TransferID: msg.TransferID, Data: file.Data, Filename: file.Filename})
+				s.mu.Lock()
+				delete(s.files, msg.TransferID)
+				s.mu.Unlock()
+			} else {
+				conn.WriteJSON(Message{Type: "file_not_found", TransferID: msg.TransferID})
+			}
+		case "ping":
+			conn.WriteJSON(Message{Type: "pong"})
+		}
+	}
+	s.metrics.ClientsOnline.Dec()
+	s.log.Info("Client disconnected")
+}

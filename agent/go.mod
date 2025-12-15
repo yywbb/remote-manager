@@ -3,7 +3,7 @@ module remote-manager/agent
 go 1.24.6
 
 require (
-	github.com/gorilla/websocket v1.5.1
+	github.com/gorilla/websocket v1.5.3
 	golang.org/x/text v0.31.0
 	remote-manager v0.0.0
 )

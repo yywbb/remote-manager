@@ -1,0 +1,117 @@
+// RelayServer 核心结构和基础方法
+
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"remote-manager/pkg/agent"
+	"remote-manager/pkg/auth"
+	"remote-manager/pkg/history"
+	"remote-manager/pkg/logger"
+	"remote-manager/pkg/metrics"
+	"remote-manager/pkg/policy"
+	"remote-manager/pkg/protocol"
+)
+
+// 使用公共协议定义
+type Message = protocol.Message
+type TrustedKey = protocol.TrustedKey
+
+// RelayServer 中转服务器
+type RelayServer struct {
+	apiKey      string
+	agents      map[string]*websocket.Conn
+	clients     map[string]*websocket.Conn
+	pending     map[string]chan *Message
+	files       map[string]*Message
+	trustedKeys []TrustedKey
+	keysFile    string
+	mu          sync.RWMutex
+	upgrader    websocket.Upgrader
+	log         *logger.Logger
+	metrics     *metrics.RelayMetrics
+	agentMgr    *agent.Manager
+	history     *history.Store
+	auth        *auth.Manager
+	policy      *policy.Manager
+}
+
+// NewRelayServer 创建中转服务器
+func NewRelayServer(apiKey, keysFile string, log *logger.Logger) *RelayServer {
+	s := &RelayServer{
+		apiKey:   apiKey,
+		agents:   make(map[string]*websocket.Conn),
+		clients:  make(map[string]*websocket.Conn),
+		pending:  make(map[string]chan *Message),
+		files:    make(map[string]*Message),
+		keysFile: keysFile,
+		upgrader: websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }},
+		log:      log,
+		metrics:  metrics.NewRelayMetrics(),
+		agentMgr: agent.NewManager("agents.json"),
+		history:  history.NewStore(nil),
+	}
+	s.loadTrustedKeys()
+	return s
+}
+
+// loadTrustedKeys 从文件加载受信任的公钥
+func (s *RelayServer) loadTrustedKeys() {
+	if s.keysFile == "" {
+		return
+	}
+	data, err := os.ReadFile(s.keysFile)
+	if err != nil {
+		return
+	}
+	var keys struct {
+		Keys []TrustedKey `json:"keys"`
+	}
+	json.Unmarshal(data, &keys)
+	s.trustedKeys = keys.Keys
+	s.log.Info("Loaded trusted keys", map[string]interface{}{"count": len(s.trustedKeys)})
+}
+
+// saveTrustedKeys 保存受信任的公钥到文件
+func (s *RelayServer) saveTrustedKeys() {
+	if s.keysFile == "" {
+		return
+	}
+	data, _ := json.MarshalIndent(map[string]interface{}{"keys": s.trustedKeys}, "", "  ")
+	os.WriteFile(s.keysFile, data, 0600)
+}
+
+// checkClientKey 验证客户端公钥是否受信任
+func (s *RelayServer) checkClientKey(key, keyType string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, k := range s.trustedKeys {
+		if k.Key == key && k.Type == keyType {
+			return true
+		}
+	}
+	return false
+}
+
+// registerKey 注册新的客户端公钥
+func (s *RelayServer) registerKey(key, name, keyType, ip string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range s.trustedKeys {
+		if k.Key == key && k.Type == keyType {
+			return
+		}
+	}
+	s.trustedKeys = append(s.trustedKeys, TrustedKey{
+		Key: key, Name: name, Type: keyType, IP: ip, CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
+	})
+	s.saveTrustedKeys()
+	s.log.Info("Registered key", map[string]interface{}{"name": name, "type": keyType, "ip": ip, "key_prefix": key[:16]})
+}
