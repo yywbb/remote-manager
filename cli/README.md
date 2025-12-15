@@ -30,7 +30,7 @@ copy ..\cli\config.json .
 
 ### 1. 配置
 
-将 `remote-cli.exe` 和 `config.json` 放在同一目录下。
+将 `cli.exe` 和 `config.json` 放在同一目录下（编译输出在 `build/` 目录）。
 
 **config.json 示例：**
 
@@ -62,10 +62,10 @@ copy ..\cli\config.json .
 
 ```bash
 # 使用配置文件中的 key
-./remote-cli.exe
+./cli.exe
 
 # 或通过命令行指定
-./remote-cli.exe -server http://115.190.85.224:8851 -key YOUR_API_KEY
+./cli.exe -server http://115.190.85.224:8851 -key YOUR_API_KEY
 ```
 
 首次连接成功后，机器标识会自动注册到服务器，后续连接无需再提供 API Key。
@@ -73,7 +73,7 @@ copy ..\cli\config.json .
 ### 3. 后续连接
 
 ```bash
-./remote-cli.exe
+./cli.exe
 ```
 
 ## 命令行参数
@@ -95,7 +95,7 @@ copy ..\cli\config.json .
 默认启动交互式终端：
 
 ```bash
-./remote-cli.exe
+./cli.exe
 ```
 
 ```
@@ -117,19 +117,19 @@ copy ..\cli\config.json .
 执行一条命令后退出，适合脚本调用：
 
 ```bash
-./remote-cli.exe -exec "hostname"
-./remote-cli.exe -exec "cat /etc/os-release"
-./remote-cli.exe -target AGENT-XYZ -exec "systemctl status nginx"
+./cli.exe -exec "hostname"
+./cli.exe -exec "cat /etc/os-release"
+./cli.exe -target AGENT-XYZ -exec "systemctl status nginx"
 ```
 
 ### 文件传输模式
 
 ```bash
 # 上传文件
-./remote-cli.exe -upload ./local-file.txt:/tmp/remote-file.txt
+./cli.exe -upload ./local-file.txt:/tmp/remote-file.txt
 
 # 下载文件
-./remote-cli.exe -download /var/log/app.log:./app.log
+./cli.exe -download /var/log/app.log:./app.log
 ```
 
 ## 交互命令
@@ -169,7 +169,7 @@ copy ..\cli\config.json .
 
 ```bash
 #!/bin/bash
-CLI="./remote-cli.exe"
+CLI="./cli.exe"
 TARGET="AGENT-PROD01"
 
 # 执行命令并获取输出

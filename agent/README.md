@@ -13,18 +13,21 @@
 ## 构建
 
 ```bash
-# 需要安装 Go 1.21+
-build.bat
+# 在项目根目录执行一键编译
+.\build.bat          # Windows
+./build.sh           # Linux
+
+# 输出: build/agent.exe
 ```
 
 ## 使用
 
 ```bash
 # 基本用法
-remote-agent.exe -server http://relay-server:8851 -key YOUR_API_KEY
+agent.exe -server http://relay-server:8851 -key YOUR_API_KEY
 
 # 指定 Agent ID
-remote-agent.exe -server http://relay-server:8851 -key YOUR_API_KEY -id deploy-server
+agent.exe -server http://relay-server:8851 -key YOUR_API_KEY -id deploy-server
 ```
 
 ## 配置文件
