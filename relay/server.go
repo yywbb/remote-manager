@@ -17,6 +17,7 @@ import (
 	"remote-manager/pkg/history"
 	"remote-manager/pkg/logger"
 	"remote-manager/pkg/metrics"
+	minioutil "remote-manager/pkg/minio"
 	"remote-manager/pkg/policy"
 	"remote-manager/pkg/protocol"
 )
