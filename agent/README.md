@@ -2,6 +2,14 @@
 
 远程命令代理，运行在部署电脑上，通过云服务器中转接收并执行命令。
 
+## 特性
+
+- **轻量级** - 单二进制文件，无外部依赖
+- **无需 MinIO 配置** - 文件传输通过预签名 URL 完成
+- **自动重连** - 断线后自动重连
+- **跨平台命令** - 内置跨平台文件操作命令
+- **压缩解压** - 集成 7-Zip 支持
+
 ## 构建
 
 ```bash
@@ -13,31 +21,57 @@ build.bat
 
 ```bash
 # 基本用法
-remote-agent.exe -server http://115.190.85.224:8831 -key YOUR_API_KEY
+remote-agent.exe -server http://relay-server:8851 -key YOUR_API_KEY
 
 # 指定 Agent ID
-remote-agent.exe -server http://115.190.85.224:8831 -key YOUR_API_KEY -id deploy-server
-
-# 使用客户端公钥
-remote-agent.exe -server http://115.190.85.224:8831 -client-key YOUR_CLIENT_KEY
+remote-agent.exe -server http://relay-server:8851 -key YOUR_API_KEY -id deploy-server
 ```
 
-## 参数
+## 配置文件
+
+**config.json 示例：**
+
+```json
+{
+  "server": "http://relay-server:8851",
+  "key": "your-api-key",
+  "agent_id": "my-agent"
+}
+```
+
+| 字段 | 说明 | 必填 |
+|------|------|------|
+| `server` | Relay 服务器地址 | ✅ |
+| `key` | API Key（首次注册用） | 首次需要 |
+| `agent_id` | Agent ID | 可选 |
+| `proxy_targets` | 代理目标配置 | 可选 |
+
+> **注意**: Agent 无需 MinIO 配置。文件传输和工具下载通过 Relay 生成的预签名 URL 完成。
+
+## 命令行参数
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
-| `-server` | 云服务器地址 | http://localhost:8800 |
-| `-key` | API Key | 空 |
-| `-client-key` | 客户端公钥 | 空 |
+| `-server` | Relay 服务器地址 | http://localhost:8851 |
+| `-key` | API Key（首次注册） | - |
 | `-id` | Agent ID | 主机名 |
-| `-interval` | 轮询间隔 | 1s |
+| `-reconnect` | 重连间隔（秒） | 5 |
+| `-config` | 配置文件路径 | config.json |
 
 ## 架构
 
 ```
-本地电脑 ──> 云服务器 ──> 部署电脑
-            (中转)      (运行 Agent)
+本地 CLI ──> 云端 Relay ──> 部署电脑
+              (中转)       (运行 Agent)
 ```
+
+## 文件传输
+
+Agent 通过预签名 URL 进行文件传输，无需直接访问 MinIO：
+
+1. **下载**：CLI 上传文件到 MinIO，生成预签名 URL 发送给 Agent
+2. **上传**：CLI 生成预签名上传 URL，Agent 直接通过 HTTP PUT 上传
+3. **工具下载**：Agent 向 Relay 请求预签名 URL，直接 HTTP 下载
 
 ## 安全说明
 

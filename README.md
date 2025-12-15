@@ -9,7 +9,7 @@
 - **Web 管理界面** - 现代化深色主题 UI
 - **监控指标** - Prometheus 格式指标输出
 - **命令历史** - 完整的执行记录和审计日志
-- **文件传输** - 双向文件上传/下载（通过 MinIO）
+- **文件传输** - 双向文件上传/下载（通过预签名 URL，Agent 无需 MinIO 配置）
 - **压缩解压** - 集成 7-Zip，支持多种压缩格式，兼容所有 Windows 版本
 
 ## 架构
@@ -123,7 +123,7 @@ cd relay
 
 ## 配置文件
 
-### Agent/CLI config.json 示例
+### Agent config.json 示例
 
 ```json
 {
@@ -132,7 +132,25 @@ cd relay
 }
 ```
 
-> **注意**: Agent 和 CLI 使用机器唯一标识进行认证，无需配置 keyfile。同一台电脑始终使用相同密钥。
+> **注意**: Agent 使用机器唯一标识进行认证，无需配置 MinIO。文件传输通过 Relay 生成的预签名 URL 完成。
+
+### CLI config.json 示例
+
+```json
+{
+  "server": "http://relay-server:8851",
+  "key": "your-api-key",
+  "minio": {
+    "endpoint": "minio-server:9000",
+    "access_key": "your-access-key",
+    "secret_key": "your-secret-key",
+    "bucket": "remote-manager",
+    "use_ssl": false
+  }
+}
+```
+
+> **注意**: CLI 需要 MinIO 配置用于上传文件。
 
 ### Relay config.json 示例（含 TLS、认证和工具管理）
 
@@ -391,13 +409,13 @@ proxy-download jump-agent-A http://192.168.1.100:8851 agent-B /tmp/remote.txt lo
 ```
 
 **传输流程（上传）**：
-1. CLI 上传文件到 MinIO
-2. 跳板机从 MinIO 下载
+1. CLI 上传文件到 MinIO，生成预签名 URL
+2. 跳板机通过预签名 URL 下载
 3. 跳板机通过内网转发到目标机
 
 **传输流程（下载）**：
-1. 跳板机从目标机获取文件
-2. 跳板机上传到 MinIO
+1. CLI 生成预签名上传 URL
+2. 跳板机从目标机获取文件，通过预签名 URL 上传
 3. CLI 从 MinIO 下载
 
 ## 压缩解压功能
@@ -413,7 +431,7 @@ proxy-download jump-agent-A http://192.168.1.100:8851 agent-B /tmp/remote.txt lo
 7z --init
 ```
 
-这会从 MinIO 下载 7za.exe 到 Agent 的 `tools/` 目录。
+这会通过 Relay 获取预签名 URL，下载 7za.exe 到 Agent 的 `tools/` 目录。
 
 也可以手动将 7za.exe 放到 Agent 可执行文件所在目录的 `tools/` 子目录中。
 
@@ -442,8 +460,8 @@ compress D:\mydir secret.zip --password=mypassword
 ### 工具存储位置
 
 - **路径**: `<Agent目录>/tools/7za.exe`
-- **来源**: 可从 MinIO 自动下载，或手动放置
-- **MinIO Key**: `tools/7za.exe`
+- **来源**: 通过 Relay 预签名 URL 自动下载，或手动放置
+- **MinIO Key**: `tools/7za/7za.exe`
 
 ### 优势
 

@@ -24,8 +24,6 @@ import (
 
 	"remote-manager/pkg/archive"
 	"remote-manager/pkg/command"
-	"remote-manager/pkg/config"
-	minioutil "remote-manager/pkg/minio"
 	"remote-manager/pkg/protocol"
 	"remote-manager/pkg/proxy"
 )
@@ -60,41 +58,79 @@ type Agent struct {
 	Cwd          string
 	Chunks       map[string]*ChunkInfo
 	ChunksMu     sync.Mutex
-	MinioClient  *minioutil.Client
-	MinioCfg     config.MinIOConfig
 	Archiver     *archive.Archiver
 	ProxyMgr     *proxy.Manager
 	ProxyTargets map[string]*proxy.ProxyTarget
 	CmdHandler   *command.Handler
+	// 资源请求等待
+	ResourcePending   map[string]chan *Message
+	ResourcePendingMu sync.Mutex
 }
 
 // NewAgent 创建代理实例
-func NewAgent(cfg *RuntimeConfig, minioCfg config.MinIOConfig, proxyTargets map[string]*proxy.ProxyTarget) *Agent {
+func NewAgent(cfg *RuntimeConfig, proxyTargets map[string]*proxy.ProxyTarget) *Agent {
 	hostname, _ := os.Hostname()
 	cwd, _ := os.Getwd()
 	return &Agent{
-		Config:       cfg,
-		Cwd:          cwd,
-		Chunks:       make(map[string]*ChunkInfo),
-		MinioCfg:     minioCfg,
-		Archiver:     archive.NewArchiver(),
-		ProxyMgr:     proxy.NewManager(cfg.AgentID, hostname),
-		ProxyTargets: proxyTargets,
-		CmdHandler:   command.NewHandler(cwd),
+		Config:          cfg,
+		Cwd:             cwd,
+		Chunks:          make(map[string]*ChunkInfo),
+		Archiver:        archive.NewArchiver(),
+		ProxyMgr:        proxy.NewManager(cfg.AgentID, hostname),
+		ProxyTargets:    proxyTargets,
+		CmdHandler:      command.NewHandler(cwd),
+		ResourcePending: make(map[string]chan *Message),
 	}
 }
 
-// InitMinIO 初始化 MinIO 客户端
-func (a *Agent) InitMinIO() error {
-	if a.MinioClient != nil {
-		return nil
-	}
-	client, err := minioutil.NewClient(a.MinioCfg)
+// RequestResource 请求资源下载地址（向 CLI 请求预签名 URL）
+func (a *Agent) RequestResource(resourceType, resourceName string, timeout time.Duration) (string, error) {
+	requestID := fmt.Sprintf("res_%d", time.Now().UnixNano())
+
+	resultCh := make(chan *Message, 1)
+	a.ResourcePendingMu.Lock()
+	a.ResourcePending[requestID] = resultCh
+	a.ResourcePendingMu.Unlock()
+	defer func() {
+		a.ResourcePendingMu.Lock()
+		delete(a.ResourcePending, requestID)
+		a.ResourcePendingMu.Unlock()
+	}()
+
+	// 发送资源请求
+	err := a.WriteJSON(Message{
+		Type:         "resource_request",
+		TransferID:   requestID,
+		ResourceType: resourceType,
+		ResourceName: resourceName,
+	})
 	if err != nil {
-		return err
+		return "", fmt.Errorf("send request failed: %v", err)
 	}
-	a.MinioClient = client
-	return nil
+
+	// 等待响应
+	select {
+	case resp := <-resultCh:
+		if resp.Error != "" {
+			return "", fmt.Errorf(resp.Error)
+		}
+		if resp.PresignedURL == "" {
+			return "", fmt.Errorf("no presigned URL in response")
+		}
+		return resp.PresignedURL, nil
+	case <-time.After(timeout):
+		return "", fmt.Errorf("request timeout")
+	}
+}
+
+// HandleResourceResponse 处理资源响应
+func (a *Agent) HandleResourceResponse(msg *Message) {
+	a.ResourcePendingMu.Lock()
+	ch, ok := a.ResourcePending[msg.TransferID]
+	a.ResourcePendingMu.Unlock()
+	if ok {
+		ch <- msg
+	}
 }
 
 // WriteJSON 安全写入 JSON 消息

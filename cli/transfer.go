@@ -185,16 +185,23 @@ func (c *Client) notifyAgentDownload(transferID, objectKey, destPath string, fil
 		c.mu.Unlock()
 	}()
 
+	// 生成预签名 URL（10 分钟有效）
+	ctx := context.Background()
+	presignedURL, err := c.minioClient.GetPresignedDownloadURL(ctx, objectKey, 10*time.Minute)
+	if err != nil {
+		return fmt.Errorf("generate presigned URL failed: %v", err)
+	}
+
 	fmt.Println("  Notifying agent to download...")
-	err := c.writeJSON(Message{
-		Type:        "minio_download",
-		TransferID:  transferID,
-		TargetID:    c.targetID,
-		MinioBucket: c.minioCfg.Bucket,
-		MinioKey:    objectKey,
-		DestPath:    destPath,
-		Filename:    filepath.Base(objectKey),
-		TotalSize:   fileSize,
+	err = c.writeJSON(Message{
+		Type:         "minio_download",
+		TransferID:   transferID,
+		TargetID:     c.targetID,
+		MinioKey:     objectKey,
+		DestPath:     destPath,
+		Filename:     filepath.Base(objectKey),
+		TotalSize:    fileSize,
+		PresignedURL: presignedURL,
 	})
 	if err != nil {
 		return err
@@ -225,6 +232,13 @@ func (c *Client) Download(remotePath, localPath string) error {
 	transferID, _ := crypto.GenerateTransferID()
 	objectKey := fmt.Sprintf("transfers/%s/%s", transferID, filepath.Base(remotePath))
 
+	// 生成预签名上传 URL（10 分钟有效）
+	ctx := context.Background()
+	presignedURL, err := c.minioClient.GetPresignedUploadURL(ctx, objectKey, 10*time.Minute)
+	if err != nil {
+		return fmt.Errorf("generate presigned URL failed: %v", err)
+	}
+
 	resultCh := make(chan *Message, 1)
 	c.mu.Lock()
 	c.pending[transferID] = resultCh
@@ -236,14 +250,14 @@ func (c *Client) Download(remotePath, localPath string) error {
 	}()
 
 	fmt.Println("Requesting file from agent...")
-	err := c.writeJSON(Message{
-		Type:        "minio_upload",
-		TransferID:  transferID,
-		TargetID:    c.targetID,
-		MinioBucket: c.minioCfg.Bucket,
-		MinioKey:    objectKey,
-		Cmd:         remotePath,
-		Filename:    filepath.Base(remotePath),
+	err = c.writeJSON(Message{
+		Type:         "minio_upload",
+		TransferID:   transferID,
+		TargetID:     c.targetID,
+		MinioKey:     objectKey,
+		Cmd:          remotePath,
+		Filename:     filepath.Base(remotePath),
+		PresignedURL: presignedURL,
 	})
 	if err != nil {
 		return err
@@ -266,7 +280,6 @@ func (c *Client) Download(remotePath, localPath string) error {
 	}
 
 	fmt.Printf("Downloading: %s\n", filepath.Base(remotePath))
-	ctx := context.Background()
 	err = c.minioClient.DownloadFile(ctx, objectKey, localPath, true)
 	if err != nil {
 		return fmt.Errorf("MinIO download failed: %v", err)
@@ -305,6 +318,12 @@ func (c *Client) UpdateAgent(agentBinaryPath string) error {
 		return fmt.Errorf("upload failed: %v", err)
 	}
 
+	// 生成预签名 URL（10 分钟有效）
+	presignedURL, err := c.minioClient.GetPresignedDownloadURL(ctx, objectKey, 10*time.Minute)
+	if err != nil {
+		return fmt.Errorf("generate presigned URL failed: %v", err)
+	}
+
 	resultCh := make(chan *Message, 1)
 	c.mu.Lock()
 	c.pending[transferID] = resultCh
@@ -317,11 +336,12 @@ func (c *Client) UpdateAgent(agentBinaryPath string) error {
 
 	fmt.Println("Sending update command to agent...")
 	err = c.writeJSON(Message{
-		Type:        "agent_update",
-		TransferID:  transferID,
-		TargetID:    c.targetID,
-		MinioBucket: c.minioCfg.Bucket,
-		MinioKey:    objectKey,
+		Type:         "agent_update",
+		TransferID:   transferID,
+		TargetID:     c.targetID,
+		MinioKey:     objectKey,
+		TotalSize:    fileInfo.Size(),
+		PresignedURL: presignedURL,
 	})
 	if err != nil {
 		return err

@@ -13,14 +13,7 @@ import (
 
 // HandleToolsList 列出可用的部署工具
 func HandleToolsList(a *core.Agent) map[string]interface{} {
-	if err := a.InitMinIO(); err != nil {
-		return map[string]interface{}{
-			"stderr":     fmt.Sprintf("MinIO init failed: %v\n", err),
-			"returncode": 1,
-		}
-	}
-
-	mgr := tools.NewManager(tools.GetToolsDir(), a.MinioClient)
+	mgr := tools.NewManager(tools.GetToolsDir(), nil)
 	ctx := context.Background()
 
 	available, err := mgr.ListAvailable(ctx)
@@ -96,14 +89,7 @@ func HandleToolsInstall(a *core.Agent, parts []string) map[string]interface{} {
 
 	toolName := parts[2]
 
-	if err := a.InitMinIO(); err != nil {
-		return map[string]interface{}{
-			"stderr":     fmt.Sprintf("MinIO init failed: %v\n", err),
-			"returncode": 1,
-		}
-	}
-
-	mgr := tools.NewManager(tools.GetToolsDir(), a.MinioClient)
+	mgr := tools.NewManager(tools.GetToolsDir(), nil)
 	ctx := context.Background()
 
 	var archiver tools.Archiver

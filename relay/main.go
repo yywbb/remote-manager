@@ -74,7 +74,7 @@ func main() {
 		log.Info("Generated API Key", map[string]interface{}{"key": *apiKey})
 	}
 
-	server := NewRelayServer(*apiKey, *keysFile, log)
+	server := NewRelayServer(*apiKey, *keysFile, log, cfg.MinIO)
 
 	useAuth := *authEnabled || cfg.Auth.Enabled
 	authMgr := auth.NewManager(&auth.Config{Enabled: useAuth, UsersFile: cfg.Auth.UsersFile, SessionTTL: cfg.Auth.SessionTTL})

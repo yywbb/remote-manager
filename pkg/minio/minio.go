@@ -5,9 +5,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -176,6 +178,25 @@ func (c *Client) DownloadToMemory(ctx context.Context, objectKey string) ([]byte
 // GetBucket 获取 bucket 名称
 func (c *Client) GetBucket() string {
 	return c.cfg.Bucket
+}
+
+// GetPresignedDownloadURL 生成预签名下载 URL
+func (c *Client) GetPresignedDownloadURL(ctx context.Context, objectKey string, expires time.Duration) (string, error) {
+	reqParams := make(url.Values)
+	presignedURL, err := c.client.PresignedGetObject(ctx, c.cfg.Bucket, objectKey, expires, reqParams)
+	if err != nil {
+		return "", fmt.Errorf("generate presigned URL failed: %v", err)
+	}
+	return presignedURL.String(), nil
+}
+
+// GetPresignedUploadURL 生成预签名上传 URL
+func (c *Client) GetPresignedUploadURL(ctx context.Context, objectKey string, expires time.Duration) (string, error) {
+	presignedURL, err := c.client.PresignedPutObject(ctx, c.cfg.Bucket, objectKey, expires)
+	if err != nil {
+		return "", fmt.Errorf("generate presigned URL failed: %v", err)
+	}
+	return presignedURL.String(), nil
 }
 
 // printProgress 打印进度条

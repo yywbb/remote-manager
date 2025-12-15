@@ -103,6 +103,6 @@ func main() {
 		fmt.Printf("Proxy targets: %d configured\n", len(proxyTargets))
 	}
 
-	agent := core.NewAgent(runtimeCfg, cfg.MinIO, proxyTargets)
+	agent := core.NewAgent(runtimeCfg, proxyTargets)
 	agent.Run(handler.HandleMessage)
 }

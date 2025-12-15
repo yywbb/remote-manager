@@ -45,6 +45,10 @@ const (
 	// 代理文件传输
 	TypeProxyUpload   = "proxy_upload"   // 代理上传：CLI -> 跳板机 -> 内网机
 	TypeProxyDownload = "proxy_download" // 代理下载：内网机 -> 跳板机 -> CLI
+
+	// 资源下载请求（Agent 向 CLI 请求下载地址）
+	TypeResourceRequest  = "resource_request"  // Agent 请求资源下载地址
+	TypeResourceResponse = "resource_response" // CLI 返回预签名 URL
 )
 
 // Message WebSocket 消息格式
@@ -73,9 +77,10 @@ type Message struct {
 	ChunkSize   int   `json:"chunk_size,omitempty"`   // 分片大小
 
 	// MinIO 文件传输字段
-	MinioBucket string `json:"minio_bucket,omitempty"` // MinIO Bucket
-	MinioKey    string `json:"minio_key,omitempty"`    // MinIO Object Key
-	DestPath    string `json:"dest_path,omitempty"`    // 目标路径
+	MinioBucket  string `json:"minio_bucket,omitempty"`  // MinIO Bucket
+	MinioKey     string `json:"minio_key,omitempty"`     // MinIO Object Key
+	DestPath     string `json:"dest_path,omitempty"`     // 目标路径
+	PresignedURL string `json:"presigned_url,omitempty"` // 预签名 URL（Agent 无需 MinIO 配置）
 
 	// Agent 扩展信息
 	Hostname string   `json:"hostname,omitempty"`
@@ -101,6 +106,10 @@ type Message struct {
 	ProxyKey     string   `json:"proxy_key,omitempty"`     // 下一跳认证密钥
 	IsProxyReq   bool     `json:"is_proxy_req,omitempty"`  // 是否为代理请求
 	OriginClient string   `json:"origin_client,omitempty"` // 原始客户端标识
+
+	// 资源下载请求字段
+	ResourceType string `json:"resource_type,omitempty"` // 资源类型: tool, file 等
+	ResourceName string `json:"resource_name,omitempty"` // 资源名称
 }
 
 // KeyType 密钥类型

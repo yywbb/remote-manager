@@ -2,9 +2,13 @@
 package handler
 
 import (
-	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"remote-manager/agent/core"
 	"remote-manager/pkg/archive"
@@ -139,17 +143,22 @@ func InitArchiveTool(a *core.Agent) map[string]interface{} {
 		}
 	}
 
-	if err := a.InitMinIO(); err != nil {
+	// 向 CLI 请求工具下载地址
+	fmt.Println("  Requesting 7za.exe download URL from CLI...")
+	presignedURL, err := a.RequestResource("tool", "7za", 30*time.Second)
+	if err != nil {
 		return map[string]interface{}{
-			"stderr":     fmt.Sprintf("MinIO init failed: %v\nPlease manually place 7za.exe in: %s\n", err, archive.GetToolDir()),
+			"stderr":     fmt.Sprintf("Request download URL failed: %v\nPlease manually place 7za.exe in: %s\n", err, archive.GetToolDir()),
 			"returncode": 1,
 		}
 	}
 
-	ctx := context.Background()
-	if err := a.Archiver.EnsureTool(ctx, a.MinioClient); err != nil {
+	// 下载工具
+	fmt.Println("  Downloading 7za.exe...")
+	toolPath := archive.GetToolPath()
+	if err := downloadFile(presignedURL, toolPath); err != nil {
 		return map[string]interface{}{
-			"stderr":     fmt.Sprintf("Download 7za.exe failed: %v\n", err),
+			"stderr":     fmt.Sprintf("Download failed: %v\n", err),
 			"returncode": 1,
 		}
 	}
@@ -160,6 +169,30 @@ func InitArchiveTool(a *core.Agent) map[string]interface{} {
 		"stdout":     fmt.Sprintf("7za.exe downloaded successfully.\nVersion: %s\nPath: %s\n", version, archive.GetToolPath()),
 		"returncode": 0,
 	}
+}
+
+// downloadFile 下载文件到本地
+func downloadFile(url, destPath string) error {
+	os.MkdirAll(filepath.Dir(destPath), 0755)
+
+	resp, err := http.Get(url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
+	file, err := os.Create(destPath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	_, err = io.Copy(file, resp.Body)
+	return err
 }
 
 // CheckArchiveTool 检查解压工具状态

@@ -13,6 +13,7 @@ import (
 
 	"remote-manager/pkg/agent"
 	"remote-manager/pkg/auth"
+	"remote-manager/pkg/config"
 	"remote-manager/pkg/history"
 	"remote-manager/pkg/logger"
 	"remote-manager/pkg/metrics"
@@ -41,10 +42,12 @@ type RelayServer struct {
 	history     *history.Store
 	auth        *auth.Manager
 	policy      *policy.Manager
+	minioCfg    config.MinIOConfig
+	minioClient *minioutil.Client
 }
 
 // NewRelayServer 创建中转服务器
-func NewRelayServer(apiKey, keysFile string, log *logger.Logger) *RelayServer {
+func NewRelayServer(apiKey, keysFile string, log *logger.Logger, minioCfg config.MinIOConfig) *RelayServer {
 	s := &RelayServer{
 		apiKey:   apiKey,
 		agents:   make(map[string]*websocket.Conn),
@@ -57,9 +60,22 @@ func NewRelayServer(apiKey, keysFile string, log *logger.Logger) *RelayServer {
 		metrics:  metrics.NewRelayMetrics(),
 		agentMgr: agent.NewManager("agents.json"),
 		history:  history.NewStore(nil),
+		minioCfg: minioCfg,
 	}
 	s.loadTrustedKeys()
+	s.initMinIO()
 	return s
+}
+
+// initMinIO 初始化 MinIO 客户端
+func (s *RelayServer) initMinIO() {
+	client, err := minioutil.NewClient(s.minioCfg)
+	if err != nil {
+		s.log.Warn("MinIO init failed", map[string]interface{}{"error": err.Error()})
+		return
+	}
+	s.minioClient = client
+	s.log.Info("MinIO client initialized", map[string]interface{}{"endpoint": s.minioCfg.Endpoint})
 }
 
 // loadTrustedKeys 从文件加载受信任的公钥

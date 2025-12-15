@@ -3,12 +3,16 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
 	"remote-manager/pkg/agent"
 	"remote-manager/pkg/protocol"
+
+	"github.com/gorilla/websocket"
 )
 
 // handleAgent 处理 Agent 的 WebSocket 连接
@@ -121,7 +125,63 @@ func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
 			s.mu.Unlock()
 		case "ping":
 			conn.WriteJSON(Message{Type: "pong"})
+		case "resource_request":
+			// Agent 请求资源下载地址，转发给所有 CLI
+			go s.handleResourceRequest(conn, &msg, agentID)
 		}
+	}
+}
+
+// handleResourceRequest 处理资源请求（Relay 直接生成预签名 URL）
+func (s *RelayServer) handleResourceRequest(agentConn *websocket.Conn, msg *Message, agentID string) {
+	if s.minioClient == nil {
+		agentConn.WriteJSON(Message{
+			Type:       "resource_response",
+			TransferID: msg.TransferID,
+			Error:      "MinIO not configured",
+		})
+		return
+	}
+
+	// 根据资源类型生成 MinIO object key
+	var objectKey string
+	switch msg.ResourceType {
+	case "tool":
+		objectKey = fmt.Sprintf("tools/%s/%s", msg.ResourceName, getToolFilename(msg.ResourceName))
+	default:
+		objectKey = msg.ResourceName
+	}
+
+	// 生成预签名 URL
+	ctx := context.Background()
+	presignedURL, err := s.minioClient.GetPresignedDownloadURL(ctx, objectKey, 10*time.Minute)
+	if err != nil {
+		agentConn.WriteJSON(Message{
+			Type:       "resource_response",
+			TransferID: msg.TransferID,
+			Error:      fmt.Sprintf("Generate presigned URL failed: %v", err),
+		})
+		return
+	}
+
+	s.log.Info("Resource request", map[string]interface{}{
+		"agent_id": agentID, "type": msg.ResourceType, "name": msg.ResourceName,
+	})
+
+	agentConn.WriteJSON(Message{
+		Type:         "resource_response",
+		TransferID:   msg.TransferID,
+		PresignedURL: presignedURL,
+	})
+}
+
+// getToolFilename 根据工具名获取文件名
+func getToolFilename(toolName string) string {
+	switch toolName {
+	case "7za", "7z":
+		return "7za.exe"
+	default:
+		return toolName
 	}
 }
 

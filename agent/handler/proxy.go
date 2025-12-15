@@ -5,13 +5,12 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"os"
-	"path/filepath"
+	"io"
+	"net/http"
 	"strings"
 	"time"
 
 	"remote-manager/agent/core"
-	minioutil "remote-manager/pkg/minio"
 	"remote-manager/pkg/proxy"
 )
 
@@ -111,28 +110,18 @@ func HandleProxyUpload(a *core.Agent, msg *core.Message) map[string]interface{} 
 		}
 	}
 
-	minioClient, err := minioutil.NewClient(a.MinioCfg)
-	if err != nil {
+	// 使用预签名 URL 下载
+	if msg.PresignedURL == "" {
 		return map[string]interface{}{
-			"error": fmt.Sprintf("Init MinIO client failed: %v", err),
+			"error": "presigned URL not provided for proxy upload",
 		}
 	}
-
-	tempDir := os.TempDir()
-	tempFile := filepath.Join(tempDir, fmt.Sprintf("proxy_%s_%s", msg.TransferID, msg.Filename))
-	defer os.Remove(tempFile)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	fmt.Printf("  [Proxy Upload] Downloading from MinIO: %s\n", msg.MinioKey)
-	if err := minioClient.DownloadFile(ctx, msg.MinioKey, tempFile, false); err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("Download from MinIO failed: %v", err),
-		}
-	}
-
-	data, err := os.ReadFile(tempFile)
+	fmt.Printf("  [Proxy Upload] Downloading from presigned URL\n")
+	data, err := downloadToMemory(ctx, msg.PresignedURL)
 	if err != nil {
 		return map[string]interface{}{
 			"error": fmt.Sprintf("Read temp file failed: %v", err),
@@ -247,37 +236,66 @@ func HandleProxyDownload(a *core.Agent, msg *core.Message) map[string]interface{
 		}
 	}
 
-	tempDir := os.TempDir()
-	tempFile := filepath.Join(tempDir, fmt.Sprintf("proxy_%s_%s", msg.TransferID, filepath.Base(msg.Filename)))
-	defer os.Remove(tempFile)
-
-	if err := os.WriteFile(tempFile, data, 0644); err != nil {
+	// 使用预签名 URL 上传
+	if msg.PresignedURL == "" {
 		return map[string]interface{}{
-			"error": fmt.Sprintf("Write temp file failed: %v", err),
+			"error": "presigned URL not provided for proxy download",
 		}
 	}
 
-	minioClient, err := minioutil.NewClient(a.MinioCfg)
-	if err != nil {
+	fmt.Printf("  [Proxy Download] Uploading to presigned URL\n")
+	if err := uploadDataToURL(msg.PresignedURL, data); err != nil {
 		return map[string]interface{}{
-			"error": fmt.Sprintf("Init MinIO client failed: %v", err),
-		}
-	}
-
-	objectKey := fmt.Sprintf("proxy-downloads/%s/%s", msg.TransferID, filepath.Base(msg.Filename))
-	fmt.Printf("  [Proxy Download] Uploading to MinIO: %s\n", objectKey)
-
-	if err := minioClient.UploadFile(ctx, tempFile, objectKey, false); err != nil {
-		return map[string]interface{}{
-			"error": fmt.Sprintf("Upload to MinIO failed: %v", err),
+			"error": fmt.Sprintf("Upload failed: %v", err),
 		}
 	}
 
 	return map[string]interface{}{
-		"success":      true,
-		"minio_bucket": a.MinioCfg.Bucket,
-		"minio_key":    objectKey,
-		"file_size":    len(data),
-		"message":      fmt.Sprintf("File downloaded via proxy: %s", msg.Filename),
+		"success":   true,
+		"file_size": len(data),
+		"message":   fmt.Sprintf("File downloaded via proxy: %s", msg.Filename),
 	}
+}
+
+// downloadToMemory 从 URL 下载到内存
+func downloadToMemory(ctx context.Context, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	client := &http.Client{Timeout: 5 * time.Minute}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
+	return io.ReadAll(resp.Body)
+}
+
+// uploadDataToURL 通过预签名 URL 上传数据
+func uploadDataToURL(url string, data []byte) error {
+	req, err := http.NewRequest("PUT", url, strings.NewReader(string(data)))
+	if err != nil {
+		return err
+	}
+	req.ContentLength = int64(len(data))
+	req.Header.Set("Content-Type", "application/octet-stream")
+
+	client := &http.Client{Timeout: 5 * time.Minute}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
 }

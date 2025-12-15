@@ -5,7 +5,7 @@
 ## 功能特性
 
 - **远程命令执行** - 在远程 Agent 上执行任意 Shell 命令
-- **文件传输** - 双向文件上传/下载（最大 100MB）
+- **文件传输** - 双向文件上传/下载（最大 500MB，通过预签名 URL）
 - **多 Agent 支持** - 连接多个 Agent，随时切换目标
 - **交互式终端** - 类似 SSH 的交互体验
 - **机器绑定** - 基于机器唯一标识认证，同一台电脑始终使用相同密钥
@@ -36,17 +36,27 @@ copy ..\cli\config.json .
 
 ```json
 {
-  "server": "http://115.190.85.224:8851",
-  "key": "a81f1b407e09d598190e7cd5ca84fcb98aee40bba73e8d7cc77c89542795df4a",
-  "target": ""
+  "server": "http://relay-server:8851",
+  "key": "your-api-key",
+  "target": "",
+  "minio": {
+    "endpoint": "minio-server:9000",
+    "access_key": "your-access-key",
+    "secret_key": "your-secret-key",
+    "bucket": "remote-manager",
+    "use_ssl": false
+  }
 }
 ```
 
 | 字段 | 说明 | 必填 |
 |------|------|------|
-| `server` | 中转服务器地址 | ✅ |
+| `server` | Relay 服务器地址 | ✅ |
 | `key` | API Key（首次注册用） | 首次需要 |
 | `target` | 默认目标 Agent ID | 可选 |
+| `minio` | MinIO 配置（文件传输用） | 文件传输需要 |
+
+> **注意**: CLI 需要 MinIO 配置用于上传文件。Agent 无需 MinIO 配置，通过预签名 URL 完成传输。
 
 ### 2. 首次连接（注册公钥）
 
@@ -188,11 +198,12 @@ $target = "AGENT-PROD01"
 
 ## 注意事项
 
-1. **文件大小限制** - 单文件最大 100MB
-2. **机器绑定** - 密钥基于机器唯一标识生成，更换电脑需重新注册
-3. **超时设置** - 命令执行超时 60 秒，文件传输超时 120 秒
-4. **网络要求** - 需要能访问中转服务器的 WebSocket 端口
-5. **授权分离** - CLI 密钥类型为 `cli`，与 Agent 密钥独立，互不通用
+1. **文件大小限制** - 单文件最大 500MB
+2. **MinIO 配置** - CLI 需要 MinIO 配置用于文件上传，Agent 无需配置
+3. **机器绑定** - 密钥基于机器唯一标识生成，更换电脑需重新注册
+4. **超时设置** - 命令执行超时 60 秒，文件传输超时 120 秒
+5. **网络要求** - 需要能访问 Relay 服务器的 WebSocket 端口和 MinIO 端口
+6. **授权分离** - CLI 密钥类型为 `cli`，与 Agent 密钥独立，互不通用
 
 ## 故障排查
 

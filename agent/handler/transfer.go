@@ -2,7 +2,6 @@
 package handler
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -182,30 +181,28 @@ func SaveChunk(a *core.Agent, msg *core.Message) (map[string]interface{}, bool) 
 	}, true
 }
 
-// DownloadFromMinIO 从 MinIO 下载文件
+// DownloadFromMinIO 从预签名 URL 下载文件（无需 MinIO 配置）
 func DownloadFromMinIO(a *core.Agent, msg *core.Message) map[string]interface{} {
-	objectKey := msg.MinioKey
 	destPath := msg.DestPath
-
 	if destPath == "" {
 		destPath = msg.Filename
 	}
 	destPath = a.ResolvePath(destPath)
 
-	if err := a.InitMinIO(); err != nil {
-		return map[string]interface{}{"error": err.Error(), "returncode": 1}
-	}
-
 	if info, err := os.Stat(destPath); err == nil && info.IsDir() {
 		destPath = filepath.Join(destPath, msg.Filename)
 	}
 
-	ctx := context.Background()
-	fmt.Printf("  Downloading: %s\n", objectKey)
+	// 使用预签名 URL 下载
+	if msg.PresignedURL == "" {
+		return map[string]interface{}{"error": "presigned URL not provided", "returncode": 1}
+	}
 
-	err := a.MinioClient.DownloadFile(ctx, objectKey, destPath, true)
+	fmt.Printf("  Downloading: %s\n", msg.Filename)
+
+	err := downloadFromURL(msg.PresignedURL, destPath, msg.TotalSize)
 	if err != nil {
-		return map[string]interface{}{"error": fmt.Sprintf("MinIO download failed: %v", err), "returncode": 1}
+		return map[string]interface{}{"error": fmt.Sprintf("download failed: %v", err), "returncode": 1}
 	}
 
 	fileInfo, _ := os.Stat(destPath)
@@ -222,11 +219,82 @@ func DownloadFromMinIO(a *core.Agent, msg *core.Message) map[string]interface{} 
 	}
 }
 
-// UploadToMinIO 上传文件到 MinIO
-func UploadToMinIO(a *core.Agent, msg *core.Message) map[string]interface{} {
-	objectKey := msg.MinioKey
-	srcPath := msg.Cmd
+// downloadFromURL 从 URL 下载文件（带进度显示）
+func downloadFromURL(url, destPath string, totalSize int64) error {
+	os.MkdirAll(filepath.Dir(destPath), 0755)
 
+	client := &http.Client{Timeout: 10 * time.Minute}
+	resp, err := client.Get(url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+
+	file, err := os.Create(destPath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+
+	// 带进度下载
+	var written int64
+	buf := make([]byte, 32*1024)
+	for {
+		n, readErr := resp.Body.Read(buf)
+		if n > 0 {
+			_, writeErr := file.Write(buf[:n])
+			if writeErr != nil {
+				return writeErr
+			}
+			written += int64(n)
+			if totalSize > 0 {
+				printProgress("Downloading", written, totalSize)
+			}
+		}
+		if readErr != nil {
+			if readErr.Error() == "EOF" {
+				break
+			}
+			return readErr
+		}
+	}
+	if totalSize > 0 {
+		fmt.Println()
+	}
+	return nil
+}
+
+// printProgress 打印进度条
+func printProgress(action string, current, total int64) {
+	if total <= 0 {
+		return
+	}
+	percent := float64(current) / float64(total) * 100
+	barWidth := 30
+	filled := int(float64(barWidth) * float64(current) / float64(total))
+
+	bar := ""
+	for i := 0; i < barWidth; i++ {
+		if i < filled {
+			bar += "█"
+		} else {
+			bar += "░"
+		}
+	}
+
+	fmt.Printf("\r  %s: %s %.1f%% (%.2f/%.2f MB)",
+		action, bar, percent,
+		float64(current)/1024/1024,
+		float64(total)/1024/1024)
+}
+
+// UploadToMinIO 通过预签名 URL 上传文件（无需 MinIO 配置）
+func UploadToMinIO(a *core.Agent, msg *core.Message) map[string]interface{} {
+	srcPath := msg.Cmd
 	srcPath = a.ResolvePath(srcPath)
 
 	fileInfo, err := os.Stat(srcPath)
@@ -234,19 +302,18 @@ func UploadToMinIO(a *core.Agent, msg *core.Message) map[string]interface{} {
 		return map[string]interface{}{"error": fmt.Sprintf("File not found: %v", err), "returncode": 1}
 	}
 
-	if err := a.InitMinIO(); err != nil {
-		return map[string]interface{}{"error": err.Error(), "returncode": 1}
+	if msg.PresignedURL == "" {
+		return map[string]interface{}{"error": "presigned URL not provided", "returncode": 1}
 	}
 
-	ctx := context.Background()
 	fmt.Printf("  Uploading: %s (%.2f MB)\n", srcPath, float64(fileInfo.Size())/1024/1024)
 
-	err = a.MinioClient.UploadFile(ctx, srcPath, objectKey, true)
+	err = uploadToURL(msg.PresignedURL, srcPath, fileInfo.Size())
 	if err != nil {
-		return map[string]interface{}{"error": fmt.Sprintf("MinIO upload failed: %v", err), "returncode": 1}
+		return map[string]interface{}{"error": fmt.Sprintf("upload failed: %v", err), "returncode": 1}
 	}
 
-	fmt.Printf("  Uploaded: %s\n", objectKey)
+	fmt.Printf("  Uploaded: %s\n", filepath.Base(srcPath))
 	return map[string]interface{}{
 		"success":    true,
 		"stdout":     fmt.Sprintf("Uploaded: %s (%.2f MB)\n", filepath.Base(srcPath), float64(fileInfo.Size())/1024/1024),
@@ -254,12 +321,66 @@ func UploadToMinIO(a *core.Agent, msg *core.Message) map[string]interface{} {
 	}
 }
 
-// UpdateAgent 更新 Agent 自身
-func UpdateAgent(a *core.Agent, msg *core.Message) map[string]interface{} {
-	objectKey := msg.MinioKey
+// uploadToURL 通过预签名 URL 上传文件（带进度显示）
+func uploadToURL(url, srcPath string, totalSize int64) error {
+	file, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
 
-	if err := a.InitMinIO(); err != nil {
-		return map[string]interface{}{"error": err.Error(), "returncode": 1}
+	// 创建带进度的 reader
+	reader := &progressReader{
+		reader: file,
+		total:  totalSize,
+		onProgress: func(current, total int64) {
+			printProgress("Uploading", current, total)
+		},
+	}
+
+	req, err := http.NewRequest("PUT", url, reader)
+	if err != nil {
+		return err
+	}
+	req.ContentLength = totalSize
+	req.Header.Set("Content-Type", "application/octet-stream")
+
+	client := &http.Client{Timeout: 10 * time.Minute}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	fmt.Println()
+
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// progressReader 带进度的 Reader
+type progressReader struct {
+	reader     *os.File
+	total      int64
+	current    int64
+	onProgress func(current, total int64)
+}
+
+func (pr *progressReader) Read(p []byte) (int, error) {
+	n, err := pr.reader.Read(p)
+	pr.current += int64(n)
+	if pr.onProgress != nil {
+		pr.onProgress(pr.current, pr.total)
+	}
+	return n, err
+}
+
+// UpdateAgent 更新 Agent 自身（通过预签名 URL）
+func UpdateAgent(a *core.Agent, msg *core.Message) map[string]interface{} {
+	if msg.PresignedURL == "" {
+		return map[string]interface{}{"error": "presigned URL not provided", "returncode": 1}
 	}
 
 	exePath, err := os.Executable()
@@ -271,10 +392,9 @@ func UpdateAgent(a *core.Agent, msg *core.Message) map[string]interface{} {
 	newPath := exePath + ".new"
 	backupPath := exePath + ".bak"
 
-	ctx := context.Background()
-	fmt.Printf("  Downloading update: %s\n", objectKey)
+	fmt.Printf("  Downloading update...\n")
 
-	err = a.MinioClient.DownloadFile(ctx, objectKey, newPath, true)
+	err = downloadFromURL(msg.PresignedURL, newPath, msg.TotalSize)
 	if err != nil {
 		return map[string]interface{}{"error": fmt.Sprintf("Download update failed: %v", err), "returncode": 1}
 	}
@@ -294,7 +414,6 @@ func UpdateAgent(a *core.Agent, msg *core.Message) map[string]interface{} {
 
 	fmt.Println("  Update downloaded, restarting...")
 
-	// 注意：这里不再自动重启，由调用者处理
 	return map[string]interface{}{
 		"success":    true,
 		"stdout":     "Update successful, agent restarting...\n",

@@ -72,13 +72,6 @@
   "server": "http://云端Relay地址:8851",
   "key": "your-cloud-api-key-here",
   "agent_id": "jump-agent-A",
-  "minio": {
-    "endpoint": "minio地址:9000",
-    "access_key": "your-access-key",
-    "secret_key": "your-secret-key",
-    "bucket": "remote-manager",
-    "use_ssl": false
-  },
   "proxy_targets": {
     "internal": {
       "server": "http://内网Relay地址:8852",
@@ -87,6 +80,8 @@
   }
 }
 ```
+
+> **注意**: Agent 无需 MinIO 配置，文件传输通过预签名 URL 完成。
 
 ### 内网 Relay (`relay-config.json`)
 

@@ -148,5 +148,8 @@ func HandleMessage(a *core.Agent, msg core.Message) {
 			a.WriteJSON(resp)
 			os.Stdout.Sync()
 		}(msg)
+	case "resource_response":
+		// 资源响应，转发给等待的请求
+		a.HandleResourceResponse(&msg)
 	}
 }

@@ -425,7 +425,7 @@ compress mydir secret.zip --password=123456
 7z --init
 ```
 
-首次使用压缩功能前需要执行此命令，从 MinIO 下载 7za.exe。
+首次使用压缩功能前需要执行此命令，通过 Relay 获取预签名 URL 下载 7za.exe。
 
 ---
 
