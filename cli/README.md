@@ -218,5 +218,5 @@ $target = "AGENT-PROD01"
 
 | 文件 | 说明 |
 |------|------|
-| `remote-cli.exe` | CLI 主程序 |
+| `cli.exe` | CLI 主程序 |
 | `config.json` | 配置文件 |

@@ -581,16 +581,23 @@ function renderAvailableTools() {
             <div class="flex justify-between items-start">
                 <div>
                     <div class="font-medium">${escapeHtml(tool.display_name || tool.name)}</div>
-                    <div class="text-xs text-gray-400">v${escapeHtml(tool.version)} · ${escapeHtml(tool.description || '')}</div>
+                    <div class="text-xs text-gray-400">${escapeHtml(tool.description || tool.file || '')}</div>
                     <div class="text-xs text-gray-500 mt-1">
-                        类型: ${tool.type === 'binary' ? '可执行文件' : '压缩包'}
+                        ${tool.size ? `大小: ${(tool.size / 1024).toFixed(1)} KB` : ''}
+                        ${tool.created_at ? ` · ${tool.created_at}` : ''}
                     </div>
                 </div>
-                <button onclick="installTool('${tool.name}')" 
-                    class="bg-blue-600 hover:bg-blue-700 px-3 py-1 rounded text-xs ${!selectedAgent ? 'opacity-50 cursor-not-allowed' : ''}"
-                    ${!selectedAgent ? 'disabled' : ''}>
-                    安装
-                </button>
+                <div class="flex space-x-2">
+                    <button onclick="installTool('${tool.name}')" 
+                        class="bg-blue-600 hover:bg-blue-700 px-3 py-1 rounded text-xs ${!selectedAgent ? 'opacity-50 cursor-not-allowed' : ''}"
+                        ${!selectedAgent ? 'disabled' : ''}>
+                        安装
+                    </button>
+                    <button onclick="deleteTool('${tool.name}')" 
+                        class="bg-red-600 hover:bg-red-700 px-3 py-1 rounded text-xs">
+                        删除
+                    </button>
+                </div>
             </div>
         </div>
     `).join('');
@@ -689,6 +696,81 @@ function appendToolsLog(text, className = '') {
 
 function clearToolsLog() {
     document.getElementById('toolsLog').innerHTML = '<div class="text-gray-500">等待操作...</div>';
+}
+
+// Tool Upload Functions
+function showUploadToolModal() {
+    document.getElementById('uploadToolModal').classList.remove('hidden');
+    document.getElementById('uploadToolModal').classList.add('flex');
+    document.getElementById('uploadToolName').value = '';
+    document.getElementById('uploadToolDesc').value = '';
+    document.getElementById('uploadToolFile').value = '';
+}
+
+function closeUploadToolModal() {
+    document.getElementById('uploadToolModal').classList.add('hidden');
+    document.getElementById('uploadToolModal').classList.remove('flex');
+}
+
+function uploadTool() {
+    const name = document.getElementById('uploadToolName').value.trim();
+    const desc = document.getElementById('uploadToolDesc').value.trim();
+    const fileInput = document.getElementById('uploadToolFile');
+    
+    if (!fileInput.files || fileInput.files.length === 0) {
+        appendToolsLog('请选择要上传的文件', 'text-red-400');
+        return;
+    }
+    
+    const file = fileInput.files[0];
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('name', name || file.name);
+    formData.append('description', desc);
+    
+    appendToolsLog(`正在上传 ${file.name}...`, 'text-blue-400');
+    
+    fetch(API_BASE + '/api/tools/upload', {
+        method: 'POST',
+        body: formData
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.error) {
+            appendToolsLog(`上传失败: ${data.error}`, 'text-red-400');
+        } else {
+            appendToolsLog(`上传成功: ${data.name}`, 'text-green-400');
+            closeUploadToolModal();
+            refreshTools();
+        }
+    })
+    .catch(err => {
+        appendToolsLog(`上传失败: ${err.message}`, 'text-red-400');
+    });
+}
+
+function deleteTool(toolName) {
+    if (!confirm(`确定要删除工具 ${toolName} 吗？`)) return;
+    
+    appendToolsLog(`正在删除 ${toolName}...`, 'text-yellow-400');
+    
+    fetch(API_BASE + '/api/tools/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: toolName })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.error) {
+            appendToolsLog(`删除失败: ${data.error}`, 'text-red-400');
+        } else {
+            appendToolsLog(`删除成功: ${toolName}`, 'text-green-400');
+            refreshTools();
+        }
+    })
+    .catch(err => {
+        appendToolsLog(`删除失败: ${err.message}`, 'text-red-400');
+    });
 }
 
 // Initialize

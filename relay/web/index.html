@@ -259,7 +259,10 @@
                 <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
                     <div class="flex justify-between items-center mb-3">
                         <h3 class="font-semibold">可用工具</h3>
-                        <button onclick="refreshTools()" class="text-sm text-blue-400 hover:text-blue-300">刷新</button>
+                        <div class="flex space-x-2">
+                            <button onclick="showUploadToolModal()" class="text-sm text-green-400 hover:text-green-300">上传</button>
+                            <button onclick="refreshTools()" class="text-sm text-blue-400 hover:text-blue-300">刷新</button>
+                        </div>
                     </div>
                     <div id="availableToolsList" class="space-y-2">
                         <div class="text-gray-500 text-sm">加载中...</div>
@@ -288,6 +291,34 @@
                 <button onclick="closeModal()" class="text-gray-400 hover:text-white">&times;</button>
             </div>
             <div id="modalContent" class="p-4 overflow-y-auto max-h-[60vh]"></div>
+        </div>
+    </div>
+
+    <!-- Modal for uploading tools -->
+    <div id="uploadToolModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
+        <div class="bg-gray-800 rounded-lg border border-gray-700 w-full max-w-md mx-4">
+            <div class="px-4 py-3 border-b border-gray-700 flex justify-between items-center">
+                <h3 class="font-semibold">上传工具</h3>
+                <button onclick="closeUploadToolModal()" class="text-gray-400 hover:text-white">&times;</button>
+            </div>
+            <div class="p-4 space-y-4">
+                <div>
+                    <label class="block text-sm text-gray-400 mb-1">工具名称</label>
+                    <input type="text" id="uploadToolName" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm" placeholder="例如: 7za">
+                </div>
+                <div>
+                    <label class="block text-sm text-gray-400 mb-1">描述</label>
+                    <input type="text" id="uploadToolDesc" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm" placeholder="工具描述">
+                </div>
+                <div>
+                    <label class="block text-sm text-gray-400 mb-1">选择文件</label>
+                    <input type="file" id="uploadToolFile" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm">
+                </div>
+                <div class="flex justify-end space-x-2">
+                    <button onclick="closeUploadToolModal()" class="px-4 py-2 bg-gray-600 hover:bg-gray-500 rounded text-sm">取消</button>
+                    <button onclick="uploadTool()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded text-sm">上传</button>
+                </div>
+            </div>
         </div>
     </div>
 

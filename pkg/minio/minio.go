@@ -102,6 +102,14 @@ func (c *Client) UploadFile(ctx context.Context, localPath, objectKey string, sh
 	return err
 }
 
+// UploadFromReader 从 Reader 上传到 MinIO
+func (c *Client) UploadFromReader(ctx context.Context, objectKey string, reader io.Reader, size int64) error {
+	_, err := c.client.PutObject(ctx, c.cfg.Bucket, objectKey, reader, size, minio.PutObjectOptions{
+		ContentType: "application/octet-stream",
+	})
+	return err
+}
+
 // DownloadFile 从 MinIO 下载文件（带进度）
 func (c *Client) DownloadFile(ctx context.Context, objectKey, localPath string, showProgress bool) error {
 	// 获取对象信息

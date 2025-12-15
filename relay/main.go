@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -217,6 +218,157 @@ func main() {
 			return
 		}
 		json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "cmd_id": cmdID, "message": "Remove command sent"})
+	}))
+
+	http.HandleFunc("/api/tools/upload", authMgr.Middleware(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != "POST" {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Method not allowed"})
+			return
+		}
+		if err := r.ParseMultipartForm(100 << 20); err != nil { // 100MB max
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Failed to parse form: " + err.Error()})
+			return
+		}
+		file, header, err := r.FormFile("file")
+		if err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Failed to get file: " + err.Error()})
+			return
+		}
+		defer file.Close()
+
+		toolName := r.FormValue("name")
+		toolDesc := r.FormValue("description")
+		if toolName == "" {
+			toolName = header.Filename
+		}
+
+		minioCfg := cfg.MinIO
+		if minioCfg.Endpoint == "" {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "MinIO not configured"})
+			return
+		}
+		minioClient, err := minioutil.NewClient(minioCfg)
+		if err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
+			return
+		}
+
+		ctx := context.Background()
+		objectKey := "tools/" + header.Filename
+		if err := minioClient.UploadFromReader(ctx, objectKey, file, header.Size); err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Upload failed: " + err.Error()})
+			return
+		}
+
+		// 更新 tools.json
+		var toolsConfig map[string]interface{}
+		data, err := minioClient.DownloadToMemory(ctx, "tools/tools.json")
+		if err != nil {
+			toolsConfig = map[string]interface{}{"tools": []interface{}{}}
+		} else {
+			json.Unmarshal(data, &toolsConfig)
+		}
+
+		tools, ok := toolsConfig["tools"].([]interface{})
+		if !ok {
+			tools = []interface{}{}
+		}
+
+		// 检查是否已存在，存在则更新
+		found := false
+		for i, t := range tools {
+			if tm, ok := t.(map[string]interface{}); ok {
+				if tm["name"] == toolName {
+					tm["file"] = header.Filename
+					tm["description"] = toolDesc
+					tm["size"] = header.Size
+					tm["updated_at"] = time.Now().Format("2006-01-02 15:04:05")
+					tools[i] = tm
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			tools = append(tools, map[string]interface{}{
+				"name":        toolName,
+				"file":        header.Filename,
+				"description": toolDesc,
+				"size":        header.Size,
+				"created_at":  time.Now().Format("2006-01-02 15:04:05"),
+			})
+		}
+		toolsConfig["tools"] = tools
+
+		configData, _ := json.MarshalIndent(toolsConfig, "", "  ")
+		if err := minioClient.UploadFromReader(ctx, "tools/tools.json", bytes.NewReader(configData), int64(len(configData))); err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Failed to update config: " + err.Error()})
+			return
+		}
+
+		log.Info("Tool uploaded", map[string]interface{}{"name": toolName, "file": header.Filename})
+		json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "Tool uploaded", "name": toolName})
+	}))
+
+	http.HandleFunc("/api/tools/delete", authMgr.Middleware(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != "POST" {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Method not allowed"})
+			return
+		}
+		var req struct {
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "name required"})
+			return
+		}
+
+		minioCfg := cfg.MinIO
+		if minioCfg.Endpoint == "" {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "MinIO not configured"})
+			return
+		}
+		minioClient, err := minioutil.NewClient(minioCfg)
+		if err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": err.Error()})
+			return
+		}
+
+		ctx := context.Background()
+		data, err := minioClient.DownloadToMemory(ctx, "tools/tools.json")
+		if err != nil {
+			json.NewEncoder(w).Encode(map[string]interface{}{"error": "Tools config not found"})
+			return
+		}
+
+		var toolsConfig map[string]interface{}
+		json.Unmarshal(data, &toolsConfig)
+		tools, _ := toolsConfig["tools"].([]interface{})
+
+		var filename string
+		newTools := []interface{}{}
+		for _, t := range tools {
+			if tm, ok := t.(map[string]interface{}); ok {
+				if tm["name"] == req.Name {
+					filename, _ = tm["file"].(string)
+					continue
+				}
+				newTools = append(newTools, t)
+			}
+		}
+		toolsConfig["tools"] = newTools
+
+		if filename != "" {
+			minioClient.DeleteObject(ctx, "tools/"+filename)
+		}
+
+		configData, _ := json.MarshalIndent(toolsConfig, "", "  ")
+		minioClient.UploadFromReader(ctx, "tools/tools.json", bytes.NewReader(configData), int64(len(configData)))
+
+		log.Info("Tool deleted", map[string]interface{}{"name": req.Name})
+		json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "message": "Tool deleted"})
 	}))
 
 	http.HandleFunc("/api/tools/status", authMgr.Middleware(func(w http.ResponseWriter, r *http.Request) {
