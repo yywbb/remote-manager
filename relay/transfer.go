@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -155,7 +156,7 @@ func (s *RelayServer) handleFileChunk(clientConn *websocket.Conn, msg *Message) 
 	}
 }
 
-// handleMinIOTransfer 处理 MinIO 传输请求
+// handleMinIOTransfer 处理 MinIO 传输请求（Relay 生成预签名 URL）
 func (s *RelayServer) handleMinIOTransfer(clientConn *websocket.Conn, msg *Message, msgType string) {
 	targetID := msg.TargetID
 	if targetID == "" {
@@ -169,6 +170,27 @@ func (s *RelayServer) handleMinIOTransfer(clientConn *websocket.Conn, msg *Messa
 	if !ok {
 		clientConn.WriteJSON(Message{Type: "file_result", TransferID: msg.TransferID, Error: fmt.Sprintf("Agent '%s' not connected", targetID)})
 		return
+	}
+
+	// Relay 生成预签名 URL
+	var presignedURL string
+	if s.minioClient != nil && msg.MinioKey != "" {
+		ctx := context.Background()
+		if msgType == "minio_download" || msgType == "agent_update" {
+			url, err := s.minioClient.GetPresignedDownloadURL(ctx, msg.MinioKey, 10*time.Minute)
+			if err != nil {
+				clientConn.WriteJSON(Message{Type: "file_result", TransferID: msg.TransferID, Error: "Generate presigned URL failed: " + err.Error()})
+				return
+			}
+			presignedURL = url
+		} else if msgType == "minio_upload" {
+			url, err := s.minioClient.GetPresignedUploadURL(ctx, msg.MinioKey, 10*time.Minute)
+			if err != nil {
+				clientConn.WriteJSON(Message{Type: "file_result", TransferID: msg.TransferID, Error: "Generate presigned URL failed: " + err.Error()})
+				return
+			}
+			presignedURL = url
+		}
 	}
 
 	resultCh := make(chan *Message, 1)
@@ -185,6 +207,7 @@ func (s *RelayServer) handleMinIOTransfer(clientConn *websocket.Conn, msg *Messa
 	err := agentConn.WriteJSON(Message{
 		Type: msgType, TransferID: msg.TransferID, MinioBucket: msg.MinioBucket, MinioKey: msg.MinioKey,
 		DestPath: msg.DestPath, Cmd: msg.Cmd, Filename: msg.Filename, TotalSize: msg.TotalSize,
+		PresignedURL: presignedURL,
 	})
 	agentConn.SetWriteDeadline(time.Time{})
 	if err != nil {
@@ -197,6 +220,17 @@ func (s *RelayServer) handleMinIOTransfer(clientConn *websocket.Conn, msg *Messa
 	select {
 	case result := <-resultCh:
 		clientConn.WriteJSON(result)
+		// 下载成功后清理 MinIO 文件
+		if msgType == "minio_download" && result.Error == "" && s.minioClient != nil && msg.MinioKey != "" {
+			go func() {
+				ctx := context.Background()
+				if err := s.minioClient.DeleteObject(ctx, msg.MinioKey); err != nil {
+					s.log.Warn("Delete MinIO object failed", map[string]interface{}{"key": msg.MinioKey, "error": err.Error()})
+				} else {
+					s.log.Info("MinIO object deleted", map[string]interface{}{"key": msg.MinioKey})
+				}
+			}()
+		}
 	case <-time.After(300 * time.Second):
 		clientConn.WriteJSON(Message{Type: "file_result", TransferID: msg.TransferID, Error: "Timeout"})
 	}

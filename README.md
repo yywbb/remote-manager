@@ -48,17 +48,22 @@ remote-manager/
 ### 1. 编译
 
 ```bash
-# 编译所有组件
-cd relay && go build -o relay-server.exe .
-cd ../agent && go build -o remote-agent.exe .
-cd ../cli && go build -o remote-cli.exe .
+# 一键编译所有组件（输出到 build/ 目录）
+.\build.bat          # Windows
+./build.sh           # Linux
+
+# 输出文件
+build/agent.exe      # Windows Agent
+build/cli.exe        # Windows CLI  
+build/relay.exe      # Windows Relay
+build/relay          # Linux Relay
 ```
 
 ### 2. 部署 Relay 服务器
 
 ```bash
-cd relay
-./relay-server.exe -port 8851
+cd build
+./relay -port 8851 -config ../relay/config.json
 # 首次运行会生成 API Key，请保存
 ```
 
@@ -68,20 +73,20 @@ cd relay
 
 ```bash
 # 首次运行（注册公钥）
-./remote-agent.exe -server http://relay-server:8851 -key YOUR_API_KEY
+./build/agent.exe -server http://relay-server:8851 -key YOUR_API_KEY
 
 # 之后运行（自动使用公钥认证）
-./remote-agent.exe -server http://relay-server:8851
+./build/agent.exe -server http://relay-server:8851
 ```
 
 ### 4. 使用 CLI
 
 ```bash
 # 首次运行（注册公钥）
-./remote-cli.exe -server http://relay-server:8851 -key YOUR_API_KEY
+./build/cli.exe -server http://relay-server:8851 -key YOUR_API_KEY
 
 # 之后运行
-./remote-cli.exe -server http://relay-server:8851
+./build/cli.exe -server http://relay-server:8851
 ```
 
 ## 命令行参数
