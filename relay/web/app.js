@@ -85,10 +85,69 @@ async function logout() {
     try {
         await fetch(API_BASE + '/api/logout', { method: 'POST' });
     } catch (e) {}
-    currentUser = null;
-    document.getElementById('userInfo').classList.add('hidden');
-    if (ws) ws.close();
-    showLogin();
+    location.reload();
+}
+
+// Change Password Functions
+function showChangePasswordModal() {
+    document.getElementById('changePasswordModal').classList.remove('hidden');
+    document.getElementById('changePasswordModal').classList.add('flex');
+    document.getElementById('oldPassword').value = '';
+    document.getElementById('newPassword').value = '';
+    document.getElementById('confirmPassword').value = '';
+    document.getElementById('passwordError').classList.add('hidden');
+}
+
+function closeChangePasswordModal() {
+    document.getElementById('changePasswordModal').classList.add('hidden');
+    document.getElementById('changePasswordModal').classList.remove('flex');
+}
+
+async function changePassword() {
+    const oldPassword = document.getElementById('oldPassword').value;
+    const newPassword = document.getElementById('newPassword').value;
+    const confirmPassword = document.getElementById('confirmPassword').value;
+    const errorDiv = document.getElementById('passwordError');
+    
+    errorDiv.classList.add('hidden');
+    
+    if (!oldPassword || !newPassword || !confirmPassword) {
+        errorDiv.textContent = '请填写所有字段';
+        errorDiv.classList.remove('hidden');
+        return;
+    }
+    
+    if (newPassword !== confirmPassword) {
+        errorDiv.textContent = '两次输入的新密码不一致';
+        errorDiv.classList.remove('hidden');
+        return;
+    }
+    
+    if (newPassword.length < 6) {
+        errorDiv.textContent = '新密码至少需要6位';
+        errorDiv.classList.remove('hidden');
+        return;
+    }
+    
+    try {
+        const res = await fetch(API_BASE + '/api/change-password', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ old_password: oldPassword, new_password: newPassword })
+        });
+        const data = await res.json();
+        
+        if (data.error) {
+            errorDiv.textContent = data.error;
+            errorDiv.classList.remove('hidden');
+        } else {
+            alert('密码修改成功');
+            closeChangePasswordModal();
+        }
+    } catch (err) {
+        errorDiv.textContent = '请求失败: ' + err.message;
+        errorDiv.classList.remove('hidden');
+    }
 }
 
 // Tab switching

@@ -31,8 +31,9 @@
                     <span>未连接</span>
                 </span>
                 <span id="serverTime" class="text-sm text-gray-400"></span>
-                <div id="userInfo" class="hidden flex items-center space-x-2">
+                <div id="userInfo" class="hidden flex items-center space-x-3">
                     <span class="text-sm text-gray-300" id="currentUser"></span>
+                    <button onclick="showChangePasswordModal()" class="text-sm text-blue-400 hover:text-blue-300">修改密码</button>
                     <button onclick="logout()" class="text-sm text-red-400 hover:text-red-300">登出</button>
                 </div>
             </div>
@@ -291,6 +292,35 @@
                 <button onclick="closeModal()" class="text-gray-400 hover:text-white">&times;</button>
             </div>
             <div id="modalContent" class="p-4 overflow-y-auto max-h-[60vh]"></div>
+        </div>
+    </div>
+
+    <!-- Modal for changing password -->
+    <div id="changePasswordModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
+        <div class="bg-gray-800 rounded-lg border border-gray-700 w-full max-w-md mx-4">
+            <div class="px-4 py-3 border-b border-gray-700 flex justify-between items-center">
+                <h3 class="font-semibold">修改密码</h3>
+                <button onclick="closeChangePasswordModal()" class="text-gray-400 hover:text-white">&times;</button>
+            </div>
+            <div class="p-4 space-y-4">
+                <div>
+                    <label class="block text-sm text-gray-400 mb-1">当前密码</label>
+                    <input type="password" id="oldPassword" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm">
+                </div>
+                <div>
+                    <label class="block text-sm text-gray-400 mb-1">新密码</label>
+                    <input type="password" id="newPassword" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm" placeholder="至少6位">
+                </div>
+                <div>
+                    <label class="block text-sm text-gray-400 mb-1">确认新密码</label>
+                    <input type="password" id="confirmPassword" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm">
+                </div>
+                <div id="passwordError" class="text-red-400 text-sm hidden"></div>
+                <div class="flex justify-end space-x-2">
+                    <button onclick="closeChangePasswordModal()" class="px-4 py-2 bg-gray-600 hover:bg-gray-500 rounded text-sm">取消</button>
+                    <button onclick="changePassword()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded text-sm">确认修改</button>
+                </div>
+            </div>
         </div>
     </div>
 
