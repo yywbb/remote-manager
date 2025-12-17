@@ -155,7 +155,7 @@ func (s *RelayServer) handleResourceRequest(agentConn *websocket.Conn, msg *Mess
 	var objectKey string
 	switch msg.ResourceType {
 	case "tool":
-		objectKey = fmt.Sprintf("tools/%s/%s", msg.ResourceName, getToolFilename(msg.ResourceName))
+		objectKey = fmt.Sprintf("tools/%s", getToolFilename(msg.ResourceName))
 	default:
 		objectKey = msg.ResourceName
 	}
