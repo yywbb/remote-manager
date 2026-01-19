@@ -58,6 +58,7 @@ type AgentConfig struct {
 	Server       string              `json:"server"`
 	Key          string              `json:"key"`
 	AgentID      string              `json:"agent_id"`
+	Tag          string              `json:"tag"`
 	IDFile       string              `json:"idfile"`
 	ReconnectSec int                 `json:"reconnect_sec"`
 	MinIO        MinIOConfig         `json:"minio"`

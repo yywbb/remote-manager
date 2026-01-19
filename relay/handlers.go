@@ -68,7 +68,7 @@ func (s *RelayServer) handleAgent(w http.ResponseWriter, r *http.Request) {
 
 	s.agentMgr.Register(&agent.Info{
 		ID: agentID, Hostname: auth.Hostname, OS: auth.OS, Arch: auth.Arch,
-		Version: auth.Version, Group: auth.Group, Tags: auth.Tags,
+		Version: auth.Version, Group: auth.Group, Tag: auth.Tag, Tags: auth.Tags,
 	})
 
 	s.metrics.TotalAgentConn.Inc()
@@ -282,7 +282,7 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 					a.Status = "online"
 				}
 				details = append(details, map[string]interface{}{
-					"id": a.ID, "name": a.Name, "group": a.Group, "tags": a.Tags,
+					"id": a.ID, "name": a.Name, "group": a.Group, "tag": a.Tag, "tags": a.Tags,
 					"hostname": a.Hostname, "os": a.OS, "status": a.Status,
 					"connected_at": a.ConnectedAt, "last_seen_at": a.LastSeenAt,
 				})
@@ -290,6 +290,9 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 			conn.WriteJSON(Message{Type: "agents_detail", Results: map[string]interface{}{"agents": details}})
 		case "set_group":
 			s.agentMgr.SetGroup(msg.TargetID, msg.Group)
+			conn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Result: map[string]interface{}{"success": true}})
+		case "set_tag":
+			s.agentMgr.SetTag(msg.TargetID, msg.Tag)
 			conn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Result: map[string]interface{}{"success": true}})
 		case "add_tag":
 			if len(msg.Tags) > 0 {

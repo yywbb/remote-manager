@@ -37,6 +37,7 @@ type RuntimeConfig struct {
 	APIKey       string
 	ClientKey    string
 	AgentID      string
+	Tag          string
 	ReconnectSec int
 }
 
@@ -241,6 +242,7 @@ func (a *Agent) Connect() error {
 	hostname, _ := os.Hostname()
 	authMap := map[string]interface{}{
 		"agent_id":   a.Config.AgentID,
+		"tag":        a.Config.Tag,
 		"api_key":    a.Config.APIKey,
 		"client_key": a.Config.ClientKey,
 		"hostname":   hostname,

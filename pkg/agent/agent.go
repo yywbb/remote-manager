@@ -13,6 +13,7 @@ type Info struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name,omitempty"`
 	Group       string            `json:"group,omitempty"`
+	Tag         string            `json:"tag,omitempty"`
 	Tags        []string          `json:"tags,omitempty"`
 	Hostname    string            `json:"hostname,omitempty"`
 	OS          string            `json:"os,omitempty"`
@@ -107,6 +108,29 @@ func (m *Manager) Register(info *Info) {
 		if info.IP != "" {
 			existing.IP = info.IP
 		}
+		if info.Group != "" {
+			existing.Group = info.Group
+		}
+		// 更新 tag（需要处理索引变化）
+		if info.Tag != "" && info.Tag != existing.Tag {
+			// 从旧 tag 索引中移除
+			if existing.Tag != "" {
+				oldTags := m.tags[existing.Tag]
+				for i, id := range oldTags {
+					if id == existing.ID {
+						oldTags = append(oldTags[:i], oldTags[i+1:]...)
+						break
+					}
+				}
+				m.tags[existing.Tag] = oldTags
+			}
+			// 添加到新 tag 索引
+			existing.Tag = info.Tag
+			m.tags[info.Tag] = append(m.tags[info.Tag], info.ID)
+		}
+		if len(info.Tags) > 0 {
+			existing.Tags = info.Tags
+		}
 		existing.ConnectedAt = time.Now()
 		existing.LastSeenAt = time.Now()
 		existing.Status = "online"
@@ -120,7 +144,11 @@ func (m *Manager) Register(info *Info) {
 		if info.Group != "" {
 			m.groups[info.Group] = append(m.groups[info.Group], info.ID)
 		}
-		// 添加到标签索引
+		// 添加到 tag 索引（单个 tag）
+		if info.Tag != "" {
+			m.tags[info.Tag] = append(m.tags[info.Tag], info.ID)
+		}
+		// 添加到标签索引（tags 数组）
 		for _, tag := range info.Tags {
 			m.tags[tag] = append(m.tags[tag], info.ID)
 		}
@@ -268,6 +296,34 @@ func (m *Manager) AddTag(id, tag string) bool {
 	}
 	info.Tags = append(info.Tags, tag)
 	m.tags[tag] = append(m.tags[tag], id)
+	m.save()
+	return true
+}
+
+// SetTag 设置单个标签（来源标识）
+func (m *Manager) SetTag(id, tag string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	info, ok := m.agents[id]
+	if !ok {
+		return false
+	}
+	// 从旧标签索引中移除
+	if info.Tag != "" {
+		oldTags := m.tags[info.Tag]
+		for i, id := range oldTags {
+			if id == info.ID {
+				oldTags = append(oldTags[:i], oldTags[i+1:]...)
+				break
+			}
+		}
+		m.tags[info.Tag] = oldTags
+	}
+	// 设置新标签
+	info.Tag = tag
+	if tag != "" {
+		m.tags[tag] = append(m.tags[tag], id)
+	}
 	m.save()
 	return true
 }

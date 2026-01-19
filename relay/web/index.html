@@ -121,20 +121,21 @@
                     <button onclick="refreshAgents()" class="text-sm text-blue-400 hover:text-blue-300">刷新</button>
                 </div>
                 <div class="overflow-x-auto">
-                    <table class="w-full">
+                    <table class="w-full table-fixed">
                         <thead class="bg-gray-750">
                             <tr class="text-left text-gray-400 text-sm">
-                                <th class="px-4 py-3">状态</th>
-                                <th class="px-4 py-3">ID</th>
-                                <th class="px-4 py-3">主机名</th>
-                                <th class="px-4 py-3">分组</th>
+                                <th class="px-4 py-3 w-16">状态</th>
+                                <th class="px-4 py-3 w-32">ID</th>
+                                <th class="px-4 py-3 w-40">主机名</th>
+                                <th class="px-4 py-3 w-20">分组</th>
+                                <th class="px-4 py-3 w-24">来源标识</th>
                                 <th class="px-4 py-3">标签</th>
-                                <th class="px-4 py-3">最后活跃</th>
-                                <th class="px-4 py-3">操作</th>
+                                <th class="px-4 py-3 w-40">最后活跃</th>
+                                <th class="px-4 py-3 w-28">操作</th>
                             </tr>
                         </thead>
                         <tbody id="agentsList" class="divide-y divide-gray-700">
-                            <tr><td colspan="7" class="px-4 py-8 text-center text-gray-500">加载中...</td></tr>
+                            <tr><td colspan="8" class="px-4 py-8 text-center text-gray-500">加载中...</td></tr>
                         </tbody>
                     </table>
                 </div>

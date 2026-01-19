@@ -133,7 +133,8 @@ cd build
 ```json
 {
   "server": "http://relay-server:8851",
-  "key": "your-api-key"
+  "key": "your-api-key",
+  "tag": "生产环境"
 }
 ```
 

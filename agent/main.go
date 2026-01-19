@@ -86,6 +86,7 @@ func main() {
 		APIKey:       *apiKey,
 		ClientKey:    clientKey,
 		AgentID:      *agentID,
+		Tag:          cfg.Tag,
 		ReconnectSec: *reconnect,
 	}
 

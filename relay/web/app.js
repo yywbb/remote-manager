@@ -273,25 +273,28 @@ function updateAgentsDetail(agentList) {
 function renderAgents() {
     const tbody = document.getElementById('agentsList');
     if (agents.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" class="px-4 py-8 text-center text-gray-500">暂无 Agent</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="px-4 py-8 text-center text-gray-500">暂无 Agent</td></tr>';
         return;
     }
     
     tbody.innerHTML = agents.map(agent => `
         <tr class="hover:bg-gray-750">
-            <td class="px-4 py-3">
+            <td class="px-4 py-3 w-16">
                 <span class="w-2 h-2 inline-block rounded-full ${agent.status === 'online' ? 'bg-green-500' : 'bg-red-500'}"></span>
             </td>
-            <td class="px-4 py-3 font-mono text-sm">${escapeHtml(agent.id)}</td>
-            <td class="px-4 py-3">${escapeHtml(agent.hostname || '-')}</td>
-            <td class="px-4 py-3">
+            <td class="px-4 py-3 w-32 font-mono text-sm truncate" title="${escapeHtml(agent.id)}">${escapeHtml(agent.id)}</td>
+            <td class="px-4 py-3 w-40 truncate" title="${escapeHtml(agent.hostname || '-')}">${escapeHtml(agent.hostname || '-')}</td>
+            <td class="px-4 py-3 w-20">
                 <span class="bg-gray-700 px-2 py-1 rounded text-xs">${escapeHtml(agent.group || 'default')}</span>
+            </td>
+            <td class="px-4 py-3 w-24">
+                <span class="text-xs text-gray-300">${escapeHtml(agent.tag || '-')}</span>
             </td>
             <td class="px-4 py-3">
                 ${(agent.tags || []).map(t => `<span class="bg-blue-900 text-blue-300 px-2 py-1 rounded text-xs mr-1">${escapeHtml(t)}</span>`).join('') || '-'}
             </td>
-            <td class="px-4 py-3 text-sm text-gray-400">${formatTime(agent.last_seen_at)}</td>
-            <td class="px-4 py-3">
+            <td class="px-4 py-3 w-40 text-sm text-gray-400">${formatTime(agent.last_seen_at)}</td>
+            <td class="px-4 py-3 w-28">
                 <button onclick="openTerminal('${agent.id}')" class="text-blue-400 hover:text-blue-300 text-sm mr-2">终端</button>
                 <button onclick="showAgentMenu('${agent.id}')" class="text-gray-400 hover:text-gray-300 text-sm">管理</button>
             </td>
@@ -583,8 +586,16 @@ function showAgentMenu(agentId) {
             target_id: agentId,
             group: group
         }));
-        setTimeout(refreshAgents, 500);
     }
+    const tag = prompt('设置标签/来源标识 (留空取消):');
+    if (tag !== null) {
+        ws.send(JSON.stringify({
+            type: 'set_tag',
+            target_id: agentId,
+            tag: tag
+        }));
+    }
+    setTimeout(refreshAgents, 500);
 }
 
 // Update time

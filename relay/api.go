@@ -83,7 +83,7 @@ func (h *APIHandler) handleAgents(w http.ResponseWriter, r *http.Request) {
 			status = "online"
 		}
 		details = append(details, map[string]interface{}{
-			"id": a.ID, "name": a.Name, "group": a.Group, "tags": a.Tags,
+			"id": a.ID, "name": a.Name, "group": a.Group, "tag": a.Tag, "tags": a.Tags,
 			"hostname": a.Hostname, "os": a.OS, "status": status,
 			"connected_at": a.ConnectedAt, "last_seen_at": a.LastSeenAt,
 		})

@@ -92,6 +92,7 @@ type Message struct {
 	Arch     string   `json:"arch,omitempty"`
 	Version  string   `json:"version,omitempty"`
 	Group    string   `json:"group,omitempty"`
+	Tag      string   `json:"tag,omitempty"`
 	Tags     []string `json:"tags,omitempty"`
 
 	// 批量命令
