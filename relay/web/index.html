@@ -5,25 +5,53 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Remote Manager</title>
     <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lucide-static@latest/font/lucide.min.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Fira+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Fira Sans', 'system-ui', 'sans-serif'],
+                        mono: ['Fira Code', 'Consolas', 'monospace'],
+                    },
+                    colors: {
+                        primary: { DEFAULT: '#3B82F6', light: '#60A5FA', dark: '#2563EB' },
+                        accent: { DEFAULT: '#F97316', light: '#FB923C' },
+                        surface: { DEFAULT: '#1E293B', light: '#334155', lighter: '#475569' },
+                    },
+                    boxShadow: {
+                        glow: '0 0 20px rgba(59, 130, 246, 0.15)',
+                        'glow-sm': '0 0 10px rgba(59, 130, 246, 0.1)',
+                    }
+                }
+            }
+        }
+    </script>
     <style>
+        body { font-family: 'Fira Sans', system-ui, sans-serif; }
         .status-online { color: #22c55e; }
         .status-offline { color: #ef4444; }
         .tab-active { border-bottom: 2px solid #3b82f6; color: #3b82f6; }
-        .terminal { font-family: 'Consolas', 'Monaco', monospace; }
-        .fade-in { animation: fadeIn 0.3s ease-in; }
-        @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+        .terminal { font-family: 'Fira Code', 'Consolas', monospace; }
+        .fade-in { animation: fadeIn 0.3s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+        .glow-text { text-shadow: 0 0 10px currentColor; }
+        .stat-value { font-variant-numeric: tabular-nums; }
     </style>
 </head>
-<body class="bg-gray-900 text-gray-100 min-h-screen">
+<body class="bg-gradient-to-br from-gray-900 via-gray-900 to-surface text-gray-100 min-h-screen antialiased">
     <!-- Header -->
-    <header class="bg-gray-800 border-b border-gray-700 px-6 py-4">
-        <div class="flex items-center justify-between">
+    <header class="bg-gray-800/90 backdrop-blur-md border-b border-gray-700/50 px-6 py-4 sticky top-0 z-40">
+        <div class="flex items-center justify-between max-w-[1600px] mx-auto">
             <div class="flex items-center space-x-3">
-                <svg class="w-8 h-8 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/>
-                </svg>
-                <h1 class="text-xl font-bold">Remote Manager</h1>
+                <div class="w-10 h-10 bg-gradient-to-br from-primary to-primary-dark rounded-xl flex items-center justify-center shadow-glow-sm">
+                    <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/>
+                    </svg>
+                </div>
+                <h1 class="text-xl font-semibold tracking-tight">Remote Manager</h1>
             </div>
             <div class="flex items-center space-x-4">
                 <span id="connectionStatus" class="flex items-center text-sm">
@@ -41,49 +69,51 @@
     </header>
 
     <!-- Navigation Tabs -->
-    <nav class="bg-gray-800 border-b border-gray-700 px-6">
-        <div class="flex space-x-6">
-            <button onclick="showTab('dashboard')" class="tab-btn py-3 px-1 text-sm font-medium tab-active" data-tab="dashboard">
+    <nav class="bg-gray-800/50 backdrop-blur-sm border-b border-gray-700/50 px-6">
+        <div class="flex space-x-1 max-w-[1600px] mx-auto">
+            <button onclick="showTab('dashboard')" class="tab-btn py-3 px-4 text-sm font-medium tab-active rounded-t-lg transition-all duration-150 cursor-pointer" data-tab="dashboard">
                 仪表盘
             </button>
-            <button onclick="showTab('terminal')" class="tab-btn py-3 px-1 text-sm font-medium text-gray-400 hover:text-gray-200" data-tab="terminal">
+            <button onclick="showTab('terminal')" class="tab-btn py-3 px-4 text-sm font-medium text-gray-400 hover:text-gray-200 hover:bg-gray-700/50 rounded-t-lg transition-all duration-150 cursor-pointer" data-tab="terminal">
                 命令执行
             </button>
-            <button onclick="showTab('history')" class="tab-btn py-3 px-1 text-sm font-medium text-gray-400 hover:text-gray-200" data-tab="history">
+            <button onclick="showTab('history')" class="tab-btn py-3 px-4 text-sm font-medium text-gray-400 hover:text-gray-200 hover:bg-gray-700/50 rounded-t-lg transition-all duration-150 cursor-pointer" data-tab="history">
                 历史记录
             </button>
-            <button onclick="showTab('metrics')" class="tab-btn py-3 px-1 text-sm font-medium text-gray-400 hover:text-gray-200" data-tab="metrics">
+            <button onclick="showTab('metrics')" class="tab-btn py-3 px-4 text-sm font-medium text-gray-400 hover:text-gray-200 hover:bg-gray-700/50 rounded-t-lg transition-all duration-150 cursor-pointer" data-tab="metrics">
                 监控指标
             </button>
-            <button onclick="showTab('tools')" class="tab-btn py-3 px-1 text-sm font-medium text-gray-400 hover:text-gray-200" data-tab="tools">
+            <button onclick="showTab('tools')" class="tab-btn py-3 px-4 text-sm font-medium text-gray-400 hover:text-gray-200 hover:bg-gray-700/50 rounded-t-lg transition-all duration-150 cursor-pointer" data-tab="tools">
                 工具管理
             </button>
         </div>
     </nav>
 
     <!-- Login Page -->
-    <div id="loginPage" class="hidden fixed inset-0 bg-gray-900 flex items-center justify-center z-50">
-        <div class="bg-gray-800 rounded-lg border border-gray-700 p-8 w-full max-w-md">
-            <div class="text-center mb-6">
-                <svg class="w-12 h-12 text-blue-500 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/>
-                </svg>
-                <h2 class="text-2xl font-bold">Remote Manager</h2>
-                <p class="text-gray-400 text-sm mt-1">请登录以继续</p>
+    <div id="loginPage" class="hidden fixed inset-0 bg-gray-900/95 backdrop-blur-sm flex items-center justify-center z-50">
+        <div class="bg-gray-800/90 backdrop-blur-md rounded-2xl border border-gray-700/50 p-8 w-full max-w-md shadow-glow">
+            <div class="text-center mb-8">
+                <div class="w-16 h-16 bg-gradient-to-br from-primary to-primary-dark rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-glow">
+                    <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/>
+                    </svg>
+                </div>
+                <h2 class="text-2xl font-semibold tracking-tight">Remote Manager</h2>
+                <p class="text-gray-400 text-sm mt-2">请登录以继续</p>
             </div>
-            <form onsubmit="login(event)">
-                <div class="mb-4">
-                    <label class="block text-sm text-gray-400 mb-1">用户名</label>
+            <form onsubmit="login(event)" class="space-y-5">
+                <div>
+                    <label class="block text-sm text-gray-400 mb-2 font-medium">用户名</label>
                     <input type="text" id="loginUsername" required
-                        class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 focus:outline-none focus:border-blue-500">
+                        class="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-4 py-3 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all duration-150">
                 </div>
-                <div class="mb-6">
-                    <label class="block text-sm text-gray-400 mb-1">密码</label>
+                <div>
+                    <label class="block text-sm text-gray-400 mb-2 font-medium">密码</label>
                     <input type="password" id="loginPassword" required
-                        class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 focus:outline-none focus:border-blue-500">
+                        class="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-4 py-3 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 transition-all duration-150">
                 </div>
-                <div id="loginError" class="hidden mb-4 text-red-400 text-sm text-center"></div>
-                <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 py-2 rounded font-medium">
+                <div id="loginError" class="hidden text-red-400 text-sm text-center py-2"></div>
+                <button type="submit" class="w-full bg-gradient-to-r from-primary to-primary-dark hover:from-primary-dark hover:to-primary text-white py-3 rounded-lg font-medium transition-all duration-200 cursor-pointer shadow-glow-sm hover:shadow-glow">
                     登录
                 </button>
             </form>
@@ -91,34 +121,54 @@
     </div>
 
     <!-- Main Content -->
-    <main id="mainContent" class="p-6">
+    <main id="mainContent" class="p-6 max-w-[1600px] mx-auto">
         <!-- Dashboard Tab -->
         <div id="tab-dashboard" class="tab-content fade-in">
             <!-- Stats Cards -->
-            <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-                <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
-                    <div class="text-gray-400 text-sm">在线 Agent</div>
-                    <div class="text-3xl font-bold text-green-500" id="statOnlineAgents">0</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+                <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl p-5 border border-gray-700/50 hover:border-green-500/30 transition-all duration-200 group">
+                    <div class="flex items-center justify-between mb-2">
+                        <div class="text-gray-400 text-sm font-medium">在线 Agent</div>
+                        <div class="w-8 h-8 bg-green-500/10 rounded-lg flex items-center justify-center">
+                            <svg class="w-4 h-4 text-green-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" stroke-width="2"/><path stroke-linecap="round" stroke-width="2" d="M12 6v6l4 2"/></svg>
+                        </div>
+                    </div>
+                    <div class="text-3xl font-bold text-green-500 stat-value glow-text" id="statOnlineAgents">0</div>
                 </div>
-                <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
-                    <div class="text-gray-400 text-sm">总命令数</div>
-                    <div class="text-3xl font-bold text-blue-500" id="statTotalCommands">0</div>
+                <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl p-5 border border-gray-700/50 hover:border-blue-500/30 transition-all duration-200 group">
+                    <div class="flex items-center justify-between mb-2">
+                        <div class="text-gray-400 text-sm font-medium">总命令数</div>
+                        <div class="w-8 h-8 bg-blue-500/10 rounded-lg flex items-center justify-center">
+                            <svg class="w-4 h-4 text-blue-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+                        </div>
+                    </div>
+                    <div class="text-3xl font-bold text-blue-500 stat-value" id="statTotalCommands">0</div>
                 </div>
-                <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
-                    <div class="text-gray-400 text-sm">成功率</div>
-                    <div class="text-3xl font-bold text-yellow-500" id="statSuccessRate">0%</div>
+                <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl p-5 border border-gray-700/50 hover:border-yellow-500/30 transition-all duration-200 group">
+                    <div class="flex items-center justify-between mb-2">
+                        <div class="text-gray-400 text-sm font-medium">成功率</div>
+                        <div class="w-8 h-8 bg-yellow-500/10 rounded-lg flex items-center justify-center">
+                            <svg class="w-4 h-4 text-yellow-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                        </div>
+                    </div>
+                    <div class="text-3xl font-bold text-yellow-500 stat-value" id="statSuccessRate">0%</div>
                 </div>
-                <div class="bg-gray-800 rounded-lg p-4 border border-gray-700">
-                    <div class="text-gray-400 text-sm">运行时间</div>
-                    <div class="text-3xl font-bold text-purple-500" id="statUptime">0s</div>
+                <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl p-5 border border-gray-700/50 hover:border-purple-500/30 transition-all duration-200 group">
+                    <div class="flex items-center justify-between mb-2">
+                        <div class="text-gray-400 text-sm font-medium">运行时间</div>
+                        <div class="w-8 h-8 bg-purple-500/10 rounded-lg flex items-center justify-center">
+                            <svg class="w-4 h-4 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                        </div>
+                    </div>
+                    <div class="text-3xl font-bold text-purple-500 stat-value" id="statUptime">0s</div>
                 </div>
             </div>
 
             <!-- Agents List -->
-            <div class="bg-gray-800 rounded-lg border border-gray-700">
-                <div class="px-4 py-3 border-b border-gray-700 flex justify-between items-center">
+            <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50">
+                <div class="px-5 py-4 border-b border-gray-700/50 flex justify-between items-center">
                     <h2 class="font-semibold">Agent 列表</h2>
-                    <button onclick="refreshAgents()" class="text-sm text-blue-400 hover:text-blue-300">刷新</button>
+                    <button onclick="refreshAgents()" class="text-sm text-primary hover:text-primary-light transition-colors duration-150 cursor-pointer">刷新</button>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="w-full table-fixed">
@@ -146,14 +196,14 @@
         <div id="tab-terminal" class="tab-content hidden fade-in">
             <div class="grid grid-cols-1 lg:grid-cols-4 gap-4">
                 <!-- Target Selection -->
-                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
                     <h3 class="font-semibold mb-3">目标选择</h3>
                     <div class="space-y-2" id="targetList">
                         <div class="text-gray-500 text-sm">加载中...</div>
                     </div>
-                    <div class="mt-4 pt-4 border-t border-gray-700">
-                        <label class="flex items-center text-sm">
-                            <input type="checkbox" id="batchMode" class="mr-2 rounded">
+                    <div class="mt-4 pt-4 border-t border-gray-700/50">
+                        <label class="flex items-center text-sm cursor-pointer">
+                            <input type="checkbox" id="batchMode" class="mr-2 rounded accent-primary">
                             批量执行模式
                         </label>
                     </div>
@@ -161,23 +211,23 @@
 
                 <!-- Command Input & Output -->
                 <div class="lg:col-span-3 space-y-4">
-                    <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
-                        <div class="flex space-x-2">
+                    <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
+                        <div class="flex space-x-3">
                             <input type="text" id="commandInput" placeholder="输入命令..." 
-                                class="flex-1 bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm focus:outline-none focus:border-blue-500"
+                                class="flex-1 bg-gray-900/50 border border-gray-600 rounded-lg px-4 py-2.5 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all duration-150"
                                 onkeypress="if(event.key==='Enter')executeCommand()">
                             <button onclick="executeCommand()" 
-                                class="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded text-sm font-medium">
+                                class="bg-gradient-to-r from-primary to-primary-dark hover:from-primary-dark hover:to-primary px-5 py-2.5 rounded-lg text-sm font-medium transition-all duration-150 cursor-pointer shadow-glow-sm hover:shadow-glow">
                                 执行
                             </button>
                         </div>
                     </div>
-                    <div class="bg-gray-800 rounded-lg border border-gray-700">
-                        <div class="px-4 py-2 border-b border-gray-700 flex justify-between items-center">
+                    <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50">
+                        <div class="px-4 py-3 border-b border-gray-700/50 flex justify-between items-center">
                             <span class="text-sm font-medium">输出</span>
-                            <button onclick="clearOutput()" class="text-xs text-gray-400 hover:text-gray-300">清空</button>
+                            <button onclick="clearOutput()" class="text-xs text-gray-400 hover:text-gray-300 transition-colors duration-150 cursor-pointer">清空</button>
                         </div>
-                        <div id="commandOutput" class="terminal p-4 h-96 overflow-y-auto text-sm bg-gray-900">
+                        <div id="commandOutput" class="terminal p-4 h-96 overflow-y-auto text-sm bg-gray-900/50 rounded-b-xl">
                             <div class="text-gray-500">等待执行命令...</div>
                         </div>
                     </div>
@@ -187,13 +237,13 @@
 
         <!-- History Tab -->
         <div id="tab-history" class="tab-content hidden fade-in">
-            <div class="bg-gray-800 rounded-lg border border-gray-700">
-                <div class="px-4 py-3 border-b border-gray-700 flex justify-between items-center">
+            <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50">
+                <div class="px-5 py-4 border-b border-gray-700/50 flex justify-between items-center">
                     <h2 class="font-semibold">命令历史</h2>
-                    <div class="flex space-x-2">
+                    <div class="flex space-x-3">
                         <input type="text" id="historySearch" placeholder="搜索..." 
-                            class="bg-gray-700 border border-gray-600 rounded px-3 py-1 text-sm w-48">
-                        <button onclick="refreshHistory()" class="text-sm text-blue-400 hover:text-blue-300">刷新</button>
+                            class="bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-1.5 text-sm w-48 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all duration-150">
+                        <button onclick="refreshHistory()" class="text-sm text-primary hover:text-primary-light transition-colors duration-150 cursor-pointer">刷新</button>
                     </div>
                 </div>
                 <div class="overflow-x-auto">
@@ -219,23 +269,23 @@
         <!-- Metrics Tab -->
         <div id="tab-metrics" class="tab-content hidden fade-in">
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-5">
                     <h3 class="font-semibold mb-4">连接统计</h3>
                     <div class="space-y-3 text-sm">
-                        <div class="flex justify-between"><span class="text-gray-400">Agent 总连接</span><span id="metricAgentConn">0</span></div>
-                        <div class="flex justify-between"><span class="text-gray-400">Client 总连接</span><span id="metricClientConn">0</span></div>
-                        <div class="flex justify-between"><span class="text-gray-400">认证失败</span><span id="metricAuthFail">0</span></div>
+                        <div class="flex justify-between py-2 border-b border-gray-700/30"><span class="text-gray-400">Agent 总连接</span><span class="font-medium" id="metricAgentConn">0</span></div>
+                        <div class="flex justify-between py-2 border-b border-gray-700/30"><span class="text-gray-400">Client 总连接</span><span class="font-medium" id="metricClientConn">0</span></div>
+                        <div class="flex justify-between py-2"><span class="text-gray-400">认证失败</span><span class="font-medium" id="metricAuthFail">0</span></div>
                     </div>
                 </div>
-                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-5">
                     <h3 class="font-semibold mb-4">命令统计</h3>
                     <div class="space-y-3 text-sm">
-                        <div class="flex justify-between"><span class="text-gray-400">成功</span><span class="text-green-500" id="metricCmdSuccess">0</span></div>
-                        <div class="flex justify-between"><span class="text-gray-400">失败</span><span class="text-red-500" id="metricCmdFailed">0</span></div>
-                        <div class="flex justify-between"><span class="text-gray-400">平均延迟</span><span id="metricCmdLatency">0ms</span></div>
+                        <div class="flex justify-between py-2 border-b border-gray-700/30"><span class="text-gray-400">成功</span><span class="text-green-500 font-medium" id="metricCmdSuccess">0</span></div>
+                        <div class="flex justify-between py-2 border-b border-gray-700/30"><span class="text-gray-400">失败</span><span class="text-red-500 font-medium" id="metricCmdFailed">0</span></div>
+                        <div class="flex justify-between py-2"><span class="text-gray-400">平均延迟</span><span class="font-medium" id="metricCmdLatency">0ms</span></div>
                     </div>
                 </div>
-                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4 md:col-span-2">
+                <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-5 md:col-span-2">
                     <h3 class="font-semibold mb-4">原始指标</h3>
                     <pre id="rawMetrics" class="terminal text-xs bg-gray-900 p-3 rounded overflow-x-auto max-h-64">加载中...</pre>
                 </div>
@@ -246,9 +296,9 @@
         <div id="tab-tools" class="tab-content hidden fade-in">
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 <!-- Agent Selection -->
-                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
                     <h3 class="font-semibold mb-3">选择 Agent</h3>
-                    <select id="toolsAgentSelect" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm" onchange="onToolsAgentChange()">
+                    <select id="toolsAgentSelect" class="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary cursor-pointer" onchange="onToolsAgentChange()">
                         <option value="">-- 选择 Agent --</option>
                     </select>
                     <div id="toolsAgentStatus" class="mt-4 text-sm text-gray-400">
@@ -257,12 +307,12 @@
                 </div>
 
                 <!-- Available Tools -->
-                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
                     <div class="flex justify-between items-center mb-3">
                         <h3 class="font-semibold">可用工具</h3>
-                        <div class="flex space-x-2">
-                            <button onclick="showUploadToolModal()" class="text-sm text-green-400 hover:text-green-300">上传</button>
-                            <button onclick="refreshTools()" class="text-sm text-blue-400 hover:text-blue-300">刷新</button>
+                        <div class="flex space-x-3">
+                            <button onclick="showUploadToolModal()" class="text-sm text-green-400 hover:text-green-300 transition-colors duration-150 cursor-pointer">上传</button>
+                            <button onclick="refreshTools()" class="text-sm text-primary hover:text-primary-light transition-colors duration-150 cursor-pointer">刷新</button>
                         </div>
                     </div>
                     <div id="availableToolsList" class="space-y-2">
@@ -271,12 +321,12 @@
                 </div>
 
                 <!-- Operation Log -->
-                <div class="bg-gray-800 rounded-lg border border-gray-700 p-4">
+                <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
                     <div class="flex justify-between items-center mb-3">
                         <h3 class="font-semibold">操作日志</h3>
-                        <button onclick="clearToolsLog()" class="text-sm text-gray-400 hover:text-gray-300">清空</button>
+                        <button onclick="clearToolsLog()" class="text-sm text-gray-400 hover:text-gray-300 transition-colors duration-150 cursor-pointer">清空</button>
                     </div>
-                    <div id="toolsLog" class="terminal text-sm bg-gray-900 p-3 rounded h-64 overflow-y-auto">
+                    <div id="toolsLog" class="terminal text-sm bg-gray-900/50 p-3 rounded-lg h-64 overflow-y-auto">
                         <div class="text-gray-500">等待操作...</div>
                     </div>
                 </div>
@@ -285,77 +335,77 @@
     </main>
 
     <!-- Modal for viewing command details -->
-    <div id="detailModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
-        <div class="bg-gray-800 rounded-lg border border-gray-700 w-full max-w-2xl mx-4 max-h-[80vh] overflow-hidden">
-            <div class="px-4 py-3 border-b border-gray-700 flex justify-between items-center">
+    <div id="detailModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm hidden items-center justify-center z-50">
+        <div class="bg-gray-800/95 backdrop-blur-md rounded-2xl border border-gray-700/50 w-full max-w-2xl mx-4 max-h-[80vh] overflow-hidden shadow-glow">
+            <div class="px-5 py-4 border-b border-gray-700/50 flex justify-between items-center">
                 <h3 class="font-semibold">命令详情</h3>
-                <button onclick="closeModal()" class="text-gray-400 hover:text-white">&times;</button>
+                <button onclick="closeModal()" class="text-gray-400 hover:text-white text-xl leading-none transition-colors duration-150 cursor-pointer">&times;</button>
             </div>
-            <div id="modalContent" class="p-4 overflow-y-auto max-h-[60vh]"></div>
+            <div id="modalContent" class="p-5 overflow-y-auto max-h-[60vh]"></div>
         </div>
     </div>
 
     <!-- Modal for changing password -->
-    <div id="changePasswordModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
-        <div class="bg-gray-800 rounded-lg border border-gray-700 w-full max-w-md mx-4">
-            <div class="px-4 py-3 border-b border-gray-700 flex justify-between items-center">
+    <div id="changePasswordModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm hidden items-center justify-center z-50">
+        <div class="bg-gray-800/95 backdrop-blur-md rounded-2xl border border-gray-700/50 w-full max-w-md mx-4 shadow-glow">
+            <div class="px-5 py-4 border-b border-gray-700/50 flex justify-between items-center">
                 <h3 class="font-semibold">修改密码</h3>
-                <button onclick="closeChangePasswordModal()" class="text-gray-400 hover:text-white">&times;</button>
+                <button onclick="closeChangePasswordModal()" class="text-gray-400 hover:text-white text-xl leading-none transition-colors duration-150 cursor-pointer">&times;</button>
             </div>
-            <div class="p-4 space-y-4">
+            <div class="p-5 space-y-4">
                 <div>
-                    <label class="block text-sm text-gray-400 mb-1">当前密码</label>
-                    <input type="password" id="oldPassword" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm">
+                    <label class="block text-sm text-gray-400 mb-2 font-medium">当前密码</label>
+                    <input type="password" id="oldPassword" class="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all duration-150">
                 </div>
                 <div>
-                    <label class="block text-sm text-gray-400 mb-1">新密码</label>
-                    <input type="password" id="newPassword" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm" placeholder="至少6位">
+                    <label class="block text-sm text-gray-400 mb-2 font-medium">新密码</label>
+                    <input type="password" id="newPassword" class="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all duration-150" placeholder="至少6位">
                 </div>
                 <div>
-                    <label class="block text-sm text-gray-400 mb-1">确认新密码</label>
-                    <input type="password" id="confirmPassword" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm">
+                    <label class="block text-sm text-gray-400 mb-2 font-medium">确认新密码</label>
+                    <input type="password" id="confirmPassword" class="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all duration-150">
                 </div>
                 <div id="passwordError" class="text-red-400 text-sm hidden"></div>
-                <div class="flex justify-end space-x-2">
-                    <button onclick="closeChangePasswordModal()" class="px-4 py-2 bg-gray-600 hover:bg-gray-500 rounded text-sm">取消</button>
-                    <button onclick="changePassword()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded text-sm">确认修改</button>
+                <div class="flex justify-end space-x-3 pt-2">
+                    <button onclick="closeChangePasswordModal()" class="px-4 py-2.5 bg-gray-700 hover:bg-gray-600 rounded-lg text-sm font-medium transition-all duration-150 cursor-pointer">取消</button>
+                    <button onclick="changePassword()" class="px-4 py-2.5 bg-gradient-to-r from-primary to-primary-dark hover:from-primary-dark hover:to-primary rounded-lg text-sm font-medium transition-all duration-150 cursor-pointer">确认修改</button>
                 </div>
             </div>
         </div>
     </div>
 
     <!-- Modal for uploading tools -->
-    <div id="uploadToolModal" class="fixed inset-0 bg-black bg-opacity-50 hidden items-center justify-center z-50">
-        <div class="bg-gray-800 rounded-lg border border-gray-700 w-full max-w-md mx-4">
-            <div class="px-4 py-3 border-b border-gray-700 flex justify-between items-center">
+    <div id="uploadToolModal" class="fixed inset-0 bg-black/60 backdrop-blur-sm hidden items-center justify-center z-50">
+        <div class="bg-gray-800/95 backdrop-blur-md rounded-2xl border border-gray-700/50 w-full max-w-md mx-4 shadow-glow">
+            <div class="px-5 py-4 border-b border-gray-700/50 flex justify-between items-center">
                 <h3 class="font-semibold">上传工具</h3>
-                <button onclick="closeUploadToolModal()" class="text-gray-400 hover:text-white">&times;</button>
+                <button onclick="closeUploadToolModal()" class="text-gray-400 hover:text-white text-xl leading-none transition-colors duration-150 cursor-pointer">&times;</button>
             </div>
-            <div class="p-4 space-y-4">
+            <div class="p-5 space-y-4">
                 <div>
-                    <label class="block text-sm text-gray-400 mb-1">工具名称</label>
-                    <input type="text" id="uploadToolName" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm" placeholder="例如: 7za">
+                    <label class="block text-sm text-gray-400 mb-2 font-medium">工具名称</label>
+                    <input type="text" id="uploadToolName" class="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all duration-150" placeholder="例如: 7za">
                 </div>
                 <div>
-                    <label class="block text-sm text-gray-400 mb-1">描述</label>
-                    <input type="text" id="uploadToolDesc" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm" placeholder="工具描述">
+                    <label class="block text-sm text-gray-400 mb-2 font-medium">描述</label>
+                    <input type="text" id="uploadToolDesc" class="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all duration-150" placeholder="工具描述">
                 </div>
                 <div>
-                    <label class="block text-sm text-gray-400 mb-1">分类</label>
-                    <input type="text" id="uploadToolCategory" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm" placeholder="例如: 环境 / 部署 / 服务">
+                    <label class="block text-sm text-gray-400 mb-2 font-medium">分类</label>
+                    <input type="text" id="uploadToolCategory" class="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all duration-150" placeholder="例如: 环境 / 部署 / 服务">
                 </div>
                 <div>
-                    <label class="block text-sm text-gray-400 mb-1">选择文件</label>
-                    <input type="file" id="uploadToolFile" class="w-full bg-gray-700 border border-gray-600 rounded px-3 py-2 text-sm">
+                    <label class="block text-sm text-gray-400 mb-2 font-medium">选择文件</label>
+                    <input type="file" id="uploadToolFile" class="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-4 py-2.5 text-sm file:mr-4 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-sm file:bg-primary file:text-white cursor-pointer">
                 </div>
-                <div class="flex justify-end space-x-2">
-                    <button onclick="closeUploadToolModal()" class="px-4 py-2 bg-gray-600 hover:bg-gray-500 rounded text-sm">取消</button>
-                    <button onclick="uploadTool()" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded text-sm">上传</button>
+                <div class="flex justify-end space-x-3 pt-2">
+                    <button onclick="closeUploadToolModal()" class="px-4 py-2.5 bg-gray-700 hover:bg-gray-600 rounded-lg text-sm font-medium transition-all duration-150 cursor-pointer">取消</button>
+                    <button onclick="uploadTool()" class="px-4 py-2.5 bg-gradient-to-r from-primary to-primary-dark hover:from-primary-dark hover:to-primary rounded-lg text-sm font-medium transition-all duration-150 cursor-pointer">上传</button>
                 </div>
             </div>
         </div>
     </div>
 
-    <script src="app.js?v=20260106-2"></script>
+    <script src="app.js?v=20260119"></script>
 </body>
 </html>
