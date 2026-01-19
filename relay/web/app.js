@@ -6,6 +6,51 @@ let agents = [];
 let authEnabled = false;
 let currentUser = null;
 let agentFilter = 'online'; // 默认显示在线
+let componentsLoaded = false;
+
+// Component Loader
+async function loadComponent(url) {
+    try {
+        const res = await fetch(url);
+        if (!res.ok) return '';
+        return await res.text();
+    } catch (e) {
+        console.error('Failed to load component:', url, e);
+        return '';
+    }
+}
+
+async function loadAllComponents() {
+    if (componentsLoaded) return;
+    
+    // Load tabs
+    const tabs = ['dashboard', 'terminal', 'history', 'metrics', 'tools', 'deploy'];
+    for (const tab of tabs) {
+        const el = document.getElementById('tab-' + tab);
+        if (el && !el.innerHTML.trim()) {
+            el.innerHTML = await loadComponent(`components/tabs/${tab}.html`);
+        }
+    }
+    
+    // Load modals
+    const modals = [
+        { id: 'loginContent', file: 'login' },
+        { id: 'detailModal', file: 'detail' },
+        { id: 'changePasswordModal', file: 'password' },
+        { id: 'uploadToolModal', file: 'upload-tool' },
+        { id: 'packageModal', file: 'package' },
+        { id: 'docModal', file: 'doc' },
+        { id: 'uploadDeployFileModal', file: 'upload-deploy-file' }
+    ];
+    for (const modal of modals) {
+        const el = document.getElementById(modal.id);
+        if (el && !el.innerHTML.trim()) {
+            el.innerHTML = await loadComponent(`components/modals/${modal.file}.html`);
+        }
+    }
+    
+    componentsLoaded = true;
+}
 
 // Authentication
 async function checkAuth() {
@@ -175,6 +220,7 @@ function showTab(tabName) {
     if (tabName === 'history') refreshHistory();
     if (tabName === 'metrics') refreshMetrics();
     if (tabName === 'tools') refreshTools();
+    if (tabName === 'deploy') refreshDeployPackages();
 }
 
 // WebSocket connection
@@ -986,8 +1032,367 @@ function deleteTool(toolName) {
     });
 }
 
+// ==================== Deploy Management ====================
+let deployPackages = [];
+let currentPackage = null;
+let isEditingPackage = false;
+
+function refreshDeployPackages() {
+    fetch(API_BASE + '/api/deploy/packages')
+        .then(r => r.json())
+        .then(data => {
+            if (data.error) {
+                document.getElementById('deployPackageList').innerHTML = 
+                    `<div class="text-red-400 text-sm">${escapeHtml(data.error)}</div>`;
+                return;
+            }
+            deployPackages = data.packages || [];
+            renderDeployPackages();
+        })
+        .catch(err => {
+            document.getElementById('deployPackageList').innerHTML = 
+                `<div class="text-red-400 text-sm">加载失败</div>`;
+        });
+}
+
+function renderDeployPackages() {
+    const container = document.getElementById('deployPackageList');
+    if (deployPackages.length === 0) {
+        container.innerHTML = '<div class="text-gray-500 text-sm">暂无部署包，点击"新建"创建</div>';
+        return;
+    }
+    container.innerHTML = deployPackages.map(pkg => `
+        <div class="bg-gray-700/50 hover:bg-gray-700 rounded-lg p-3 cursor-pointer transition-all duration-150 ${currentPackage?.id === pkg.id ? 'ring-2 ring-primary' : ''}" onclick="selectPackage('${escapeHtml(pkg.id)}')">
+            <div class="font-medium text-sm">${escapeHtml(pkg.name)}</div>
+            <div class="text-xs text-gray-400 mt-1">${escapeHtml(pkg.description || '')}</div>
+            <div class="text-xs text-gray-500 mt-1">${pkg.files?.length || 0} 个文件</div>
+        </div>
+    `).join('');
+}
+
+function selectPackage(packageId) {
+    currentPackage = deployPackages.find(p => p.id === packageId);
+    renderDeployPackages();
+    renderPackageDetail();
+}
+
+function renderPackageDetail() {
+    const detailEl = document.getElementById('packageDetail');
+    const filesEl = document.getElementById('packageFiles');
+    const docEl = document.getElementById('packageDoc');
+    const actionsEl = document.getElementById('packageActions');
+    const uploadBtn = document.getElementById('uploadFileBtn');
+    const editDocBtn = document.getElementById('editDocBtn');
+
+    if (!currentPackage) {
+        detailEl.innerHTML = '<div class="text-gray-400">请选择一个部署包查看详情</div>';
+        filesEl.innerHTML = '<div class="text-gray-500 text-sm">请选择一个部署包</div>';
+        docEl.innerHTML = '<div class="text-gray-500 text-sm">请选择一个部署包</div>';
+        actionsEl.classList.add('hidden');
+        uploadBtn.classList.add('hidden');
+        editDocBtn.classList.add('hidden');
+        return;
+    }
+
+    actionsEl.classList.remove('hidden');
+    uploadBtn.classList.remove('hidden');
+    editDocBtn.classList.remove('hidden');
+
+    detailEl.innerHTML = `
+        <div class="space-y-2">
+            <div><span class="text-gray-500">ID:</span> <span class="font-mono">${escapeHtml(currentPackage.id)}</span></div>
+            <div><span class="text-gray-500">名称:</span> ${escapeHtml(currentPackage.name)}</div>
+            <div><span class="text-gray-500">描述:</span> ${escapeHtml(currentPackage.description || '-')}</div>
+            <div><span class="text-gray-500">创建时间:</span> ${escapeHtml(currentPackage.created_at || '-')}</div>
+            <div><span class="text-gray-500">更新时间:</span> ${escapeHtml(currentPackage.updated_at || '-')}</div>
+        </div>
+    `;
+
+    // Render files
+    const files = currentPackage.files || [];
+    if (files.length === 0) {
+        filesEl.innerHTML = '<div class="text-gray-500 text-sm">暂无文件，点击"上传文件"添加</div>';
+    } else {
+        filesEl.innerHTML = files.map(f => `
+            <div class="bg-gray-700/50 rounded-lg p-3 flex justify-between items-center">
+                <div>
+                    <div class="font-medium text-sm">${escapeHtml(f.name)}</div>
+                    <div class="text-xs text-gray-400">${escapeHtml(f.description || '')} · ${formatFileSize(f.size)}</div>
+                </div>
+                <div class="flex space-x-2">
+                    <button onclick="downloadDeployFile('${escapeHtml(f.name)}')" class="text-sm text-blue-400 hover:text-blue-300 cursor-pointer">下载</button>
+                    <button onclick="deleteDeployFile('${escapeHtml(f.name)}')" class="text-sm text-red-400 hover:text-red-300 cursor-pointer">删除</button>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    // Render doc (simple markdown rendering)
+    const doc = currentPackage.doc || '';
+    if (!doc) {
+        docEl.innerHTML = '<div class="text-gray-500 text-sm">暂无部署文档，点击"编辑文档"添加</div>';
+    } else {
+        docEl.innerHTML = renderMarkdown(doc);
+    }
+}
+
+function renderMarkdown(text) {
+    // Simple markdown rendering
+    let html = escapeHtml(text);
+    // Headers
+    html = html.replace(/^### (.+)$/gm, '<h3 class="text-base font-semibold mt-4 mb-2">$1</h3>');
+    html = html.replace(/^## (.+)$/gm, '<h2 class="text-lg font-semibold mt-4 mb-2">$1</h2>');
+    html = html.replace(/^# (.+)$/gm, '<h1 class="text-xl font-bold mt-4 mb-2">$1</h1>');
+    // Bold
+    html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    // Code blocks
+    html = html.replace(/```(\w*)\n([\s\S]*?)```/g, '<pre class="bg-gray-900 p-3 rounded my-2 overflow-x-auto text-xs"><code>$2</code></pre>');
+    // Inline code
+    html = html.replace(/`([^`]+)`/g, '<code class="bg-gray-900 px-1 rounded text-xs">$1</code>');
+    // Lists
+    html = html.replace(/^- (.+)$/gm, '<li class="ml-4">$1</li>');
+    html = html.replace(/^(\d+)\. (.+)$/gm, '<li class="ml-4">$1. $2</li>');
+    // Line breaks
+    html = html.replace(/\n/g, '<br>');
+    return html;
+}
+
+// Package Modal
+function showCreatePackageModal() {
+    isEditingPackage = false;
+    document.getElementById('packageModalTitle').textContent = '新建部署包';
+    document.getElementById('packageId').value = '';
+    document.getElementById('packageId').disabled = false;
+    document.getElementById('packageName').value = '';
+    document.getElementById('packageDesc').value = '';
+    document.getElementById('packageModal').classList.remove('hidden');
+    document.getElementById('packageModal').classList.add('flex');
+}
+
+function editCurrentPackage() {
+    if (!currentPackage) return;
+    isEditingPackage = true;
+    document.getElementById('packageModalTitle').textContent = '编辑部署包';
+    document.getElementById('packageId').value = currentPackage.id;
+    document.getElementById('packageId').disabled = true;
+    document.getElementById('packageName').value = currentPackage.name;
+    document.getElementById('packageDesc').value = currentPackage.description || '';
+    document.getElementById('packageModal').classList.remove('hidden');
+    document.getElementById('packageModal').classList.add('flex');
+}
+
+function closePackageModal() {
+    document.getElementById('packageModal').classList.add('hidden');
+    document.getElementById('packageModal').classList.remove('flex');
+}
+
+function savePackage() {
+    const id = document.getElementById('packageId').value.trim();
+    const name = document.getElementById('packageName').value.trim();
+    const desc = document.getElementById('packageDesc').value.trim();
+    
+    if (!id || !name) {
+        showToast('请填写 ID 和名称', true);
+        return;
+    }
+    
+    fetch(API_BASE + '/api/deploy/package/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            id: id,
+            name: name,
+            description: desc,
+            doc: currentPackage?.doc || ''
+        })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.error) {
+            showToast(data.error, true);
+        } else {
+            showToast('保存成功');
+            closePackageModal();
+            refreshDeployPackages();
+            setTimeout(() => selectPackage(id), 500);
+        }
+    })
+    .catch(err => showToast('保存失败: ' + err.message, true));
+}
+
+function deleteCurrentPackage() {
+    if (!currentPackage) return;
+    if (!confirm(`确定要删除部署包 "${currentPackage.name}" 吗？所有关联文件也将被删除。`)) return;
+    
+    fetch(API_BASE + '/api/deploy/package/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: currentPackage.id })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.error) {
+            showToast(data.error, true);
+        } else {
+            showToast('删除成功');
+            currentPackage = null;
+            refreshDeployPackages();
+            renderPackageDetail();
+        }
+    })
+    .catch(err => showToast('删除失败: ' + err.message, true));
+}
+
+// Doc Modal
+function editPackageDoc() {
+    if (!currentPackage) return;
+    document.getElementById('docContent').value = currentPackage.doc || '';
+    document.getElementById('docModal').classList.remove('hidden');
+    document.getElementById('docModal').classList.add('flex');
+}
+
+function closeDocModal() {
+    document.getElementById('docModal').classList.add('hidden');
+    document.getElementById('docModal').classList.remove('flex');
+}
+
+function savePackageDoc() {
+    if (!currentPackage) return;
+    const doc = document.getElementById('docContent').value;
+    
+    fetch(API_BASE + '/api/deploy/package/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            id: currentPackage.id,
+            name: currentPackage.name,
+            description: currentPackage.description,
+            doc: doc
+        })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.error) {
+            showToast(data.error, true);
+        } else {
+            showToast('文档保存成功');
+            closeDocModal();
+            currentPackage.doc = doc;
+            renderPackageDetail();
+        }
+    })
+    .catch(err => showToast('保存失败: ' + err.message, true));
+}
+
+// File Upload Modal
+function showUploadDeployFileModal() {
+    if (!currentPackage) {
+        showToast('请先选择一个部署包', true);
+        return;
+    }
+    document.getElementById('deployFileDesc').value = '';
+    document.getElementById('deployFileInput').value = '';
+    document.getElementById('uploadProgress').classList.add('hidden');
+    document.getElementById('uploadDeployFileModal').classList.remove('hidden');
+    document.getElementById('uploadDeployFileModal').classList.add('flex');
+}
+
+function closeUploadDeployFileModal() {
+    document.getElementById('uploadDeployFileModal').classList.add('hidden');
+    document.getElementById('uploadDeployFileModal').classList.remove('flex');
+}
+
+function uploadDeployFile() {
+    if (!currentPackage) return;
+    const fileInput = document.getElementById('deployFileInput');
+    const desc = document.getElementById('deployFileDesc').value.trim();
+    
+    if (!fileInput.files || fileInput.files.length === 0) {
+        showToast('请选择要上传的文件', true);
+        return;
+    }
+    
+    const file = fileInput.files[0];
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('package_id', currentPackage.id);
+    formData.append('description', desc);
+    
+    document.getElementById('uploadProgress').classList.remove('hidden');
+    
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', API_BASE + '/api/deploy/file/upload');
+    
+    xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) {
+            const percent = Math.round((e.loaded / e.total) * 100);
+            document.getElementById('uploadProgressBar').style.width = percent + '%';
+        }
+    };
+    
+    xhr.onload = () => {
+        const data = JSON.parse(xhr.responseText);
+        if (data.error) {
+            showToast('上传失败: ' + data.error, true);
+        } else {
+            showToast('上传成功');
+            closeUploadDeployFileModal();
+            refreshDeployPackages();
+            setTimeout(() => selectPackage(currentPackage.id), 500);
+        }
+    };
+    
+    xhr.onerror = () => {
+        showToast('上传失败', true);
+    };
+    
+    xhr.send(formData);
+}
+
+function downloadDeployFile(filename) {
+    if (!currentPackage) return;
+    fetch(API_BASE + `/api/deploy/file/download?package_id=${encodeURIComponent(currentPackage.id)}&filename=${encodeURIComponent(filename)}`)
+        .then(r => r.json())
+        .then(data => {
+            if (data.error) {
+                showToast('获取下载链接失败: ' + data.error, true);
+            } else if (data.url) {
+                window.open(data.url, '_blank');
+            }
+        })
+        .catch(err => showToast('下载失败: ' + err.message, true));
+}
+
+function deleteDeployFile(filename) {
+    if (!currentPackage) return;
+    if (!confirm(`确定要删除文件 "${filename}" 吗？`)) return;
+    
+    fetch(API_BASE + '/api/deploy/file/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            package_id: currentPackage.id,
+            filename: filename
+        })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.error) {
+            showToast(data.error, true);
+        } else {
+            showToast('删除成功');
+            refreshDeployPackages();
+            setTimeout(() => selectPackage(currentPackage.id), 500);
+        }
+    })
+    .catch(err => showToast('删除失败: ' + err.message, true));
+}
+
 // Initialize
 document.addEventListener('DOMContentLoaded', async () => {
+    // 加载组件（如果使用新版 index.html）
+    await loadAllComponents();
+    
     // 先检查认证状态
     const authed = await checkAuth();
     if (authed) {
@@ -999,7 +1404,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     setInterval(refreshMetrics, 30000);
     
     // Close modal on backdrop click
-    document.getElementById('detailModal').addEventListener('click', (e) => {
-        if (e.target.id === 'detailModal') closeModal();
+    const modalHandlers = [
+        { id: 'detailModal', close: closeModal },
+        { id: 'changePasswordModal', close: closeChangePasswordModal },
+        { id: 'uploadToolModal', close: closeUploadToolModal },
+        { id: 'packageModal', close: closePackageModal },
+        { id: 'docModal', close: closeDocModal },
+        { id: 'uploadDeployFileModal', close: closeUploadDeployFileModal }
+    ];
+    modalHandlers.forEach(({ id, close }) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('click', (e) => { if (e.target.id === id) close(); });
     });
 });

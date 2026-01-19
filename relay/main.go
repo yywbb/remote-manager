@@ -105,6 +105,10 @@ func main() {
 	toolsHandler := NewToolsAPIHandler(server, authMgr, cfg.MinIO, log)
 	toolsHandler.RegisterRoutes()
 
+	// 注册部署资源管理 API 路由
+	deployHandler := NewDeployAPIHandler(server, authMgr, cfg.MinIO, log)
+	deployHandler.RegisterRoutes()
+
 	http.HandleFunc("/download/", func(w http.ResponseWriter, r *http.Request) {
 		filename := r.URL.Path[len("/download/"):]
 		if filename == "" || strings.Contains(filename, "..") {

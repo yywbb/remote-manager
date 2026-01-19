@@ -1,0 +1,35 @@
+<!-- Tools Tab -->
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
+        <h3 class="font-semibold mb-3">选择 Agent</h3>
+        <select id="toolsAgentSelect" class="w-full bg-gray-900/50 border border-gray-600 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-primary cursor-pointer" onchange="onToolsAgentChange()">
+            <option value="">-- 选择 Agent --</option>
+        </select>
+        <div id="toolsAgentStatus" class="mt-4 text-sm text-gray-400">
+            请选择一个 Agent 查看工具状态
+        </div>
+    </div>
+
+    <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
+        <div class="flex justify-between items-center mb-3">
+            <h3 class="font-semibold">可用工具</h3>
+            <div class="flex space-x-3">
+                <button onclick="showUploadToolModal()" class="text-sm text-green-400 hover:text-green-300 transition-colors duration-150 cursor-pointer">上传</button>
+                <button onclick="refreshTools()" class="text-sm text-primary hover:text-primary-light transition-colors duration-150 cursor-pointer">刷新</button>
+            </div>
+        </div>
+        <div id="availableToolsList" class="space-y-2">
+            <div class="text-gray-500 text-sm">加载中...</div>
+        </div>
+    </div>
+
+    <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
+        <div class="flex justify-between items-center mb-3">
+            <h3 class="font-semibold">操作日志</h3>
+            <button onclick="clearToolsLog()" class="text-sm text-gray-400 hover:text-gray-300 transition-colors duration-150 cursor-pointer">清空</button>
+        </div>
+        <div id="toolsLog" class="terminal text-sm bg-gray-900/50 p-3 rounded-lg h-64 overflow-y-auto">
+            <div class="text-gray-500">等待操作...</div>
+        </div>
+    </div>
+</div>

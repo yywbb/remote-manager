@@ -1,0 +1,21 @@
+<!-- Doc Modal -->
+<div class="bg-gray-800/95 backdrop-blur-md rounded-2xl border border-gray-700/50 w-full max-w-4xl mx-4 shadow-glow">
+    <div class="px-5 py-4 border-b border-gray-700/50 flex justify-between items-center">
+        <h3 class="font-semibold">编辑部署文档</h3>
+        <button onclick="closeDocModal()" class="text-gray-400 hover:text-white text-xl leading-none transition-colors duration-150 cursor-pointer">&times;</button>
+    </div>
+    <div class="p-5 space-y-4">
+        <div class="text-xs text-gray-500 mb-2">支持 Markdown 格式</div>
+        <textarea id="docContent" class="w-full h-96 bg-gray-900/50 border border-gray-600 rounded-lg px-4 py-3 text-sm font-mono focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all duration-150 resize-none" placeholder="# 部署步骤
+
+## 1. 环境准备
+...
+
+## 2. 安装配置
+..."></textarea>
+        <div class="flex justify-end space-x-3 pt-2">
+            <button onclick="closeDocModal()" class="px-4 py-2.5 bg-gray-700 hover:bg-gray-600 rounded-lg text-sm font-medium transition-all duration-150 cursor-pointer">取消</button>
+            <button onclick="savePackageDoc()" class="px-4 py-2.5 bg-gradient-to-r from-primary to-primary-dark hover:from-primary-dark hover:to-primary rounded-lg text-sm font-medium transition-all duration-150 cursor-pointer">保存</button>
+        </div>
+    </div>
+</div>

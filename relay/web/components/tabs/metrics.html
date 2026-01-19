@@ -1,0 +1,23 @@
+<!-- Metrics Tab -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+    <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-5">
+        <h3 class="font-semibold mb-4">连接统计</h3>
+        <div class="space-y-3 text-sm">
+            <div class="flex justify-between py-2 border-b border-gray-700/30"><span class="text-gray-400">Agent 总连接</span><span class="font-medium" id="metricAgentConn">0</span></div>
+            <div class="flex justify-between py-2 border-b border-gray-700/30"><span class="text-gray-400">Client 总连接</span><span class="font-medium" id="metricClientConn">0</span></div>
+            <div class="flex justify-between py-2"><span class="text-gray-400">认证失败</span><span class="font-medium" id="metricAuthFail">0</span></div>
+        </div>
+    </div>
+    <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-5">
+        <h3 class="font-semibold mb-4">命令统计</h3>
+        <div class="space-y-3 text-sm">
+            <div class="flex justify-between py-2 border-b border-gray-700/30"><span class="text-gray-400">成功</span><span class="text-green-500 font-medium" id="metricCmdSuccess">0</span></div>
+            <div class="flex justify-between py-2 border-b border-gray-700/30"><span class="text-gray-400">失败</span><span class="text-red-500 font-medium" id="metricCmdFailed">0</span></div>
+            <div class="flex justify-between py-2"><span class="text-gray-400">平均延迟</span><span class="font-medium" id="metricCmdLatency">0ms</span></div>
+        </div>
+    </div>
+    <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-5 md:col-span-2">
+        <h3 class="font-semibold mb-4">原始指标</h3>
+        <pre id="rawMetrics" class="terminal text-xs bg-gray-900 p-3 rounded overflow-x-auto max-h-64">加载中...</pre>
+    </div>
+</div>

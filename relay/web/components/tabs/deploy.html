@@ -1,0 +1,50 @@
+<!-- Deploy Tab -->
+<div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
+        <div class="flex justify-between items-center mb-3">
+            <h3 class="font-semibold">部署包</h3>
+            <div class="flex space-x-2">
+                <button onclick="showCreatePackageModal()" class="text-sm text-green-400 hover:text-green-300 transition-colors duration-150 cursor-pointer">新建</button>
+                <button onclick="refreshDeployPackages()" class="text-sm text-primary hover:text-primary-light transition-colors duration-150 cursor-pointer">刷新</button>
+            </div>
+        </div>
+        <div id="deployPackageList" class="space-y-2 max-h-[600px] overflow-y-auto">
+            <div class="text-gray-500 text-sm">加载中...</div>
+        </div>
+    </div>
+
+    <div class="lg:col-span-2 space-y-4">
+        <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
+            <div class="flex justify-between items-center mb-3">
+                <h3 class="font-semibold">部署包详情</h3>
+                <div id="packageActions" class="hidden space-x-2">
+                    <button onclick="editCurrentPackage()" class="text-sm text-blue-400 hover:text-blue-300 cursor-pointer">编辑</button>
+                    <button onclick="deleteCurrentPackage()" class="text-sm text-red-400 hover:text-red-300 cursor-pointer">删除</button>
+                </div>
+            </div>
+            <div id="packageDetail" class="text-gray-400 text-sm">
+                请选择一个部署包查看详情
+            </div>
+        </div>
+
+        <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
+            <div class="flex justify-between items-center mb-3">
+                <h3 class="font-semibold">部署文件</h3>
+                <button id="uploadFileBtn" onclick="showUploadDeployFileModal()" class="hidden text-sm text-green-400 hover:text-green-300 cursor-pointer">上传文件</button>
+            </div>
+            <div id="packageFiles" class="space-y-2">
+                <div class="text-gray-500 text-sm">请选择一个部署包</div>
+            </div>
+        </div>
+
+        <div class="bg-gray-800/80 backdrop-blur-sm rounded-xl border border-gray-700/50 p-4">
+            <div class="flex justify-between items-center mb-3">
+                <h3 class="font-semibold">部署文档</h3>
+                <button id="editDocBtn" onclick="editPackageDoc()" class="hidden text-sm text-blue-400 hover:text-blue-300 cursor-pointer">编辑文档</button>
+            </div>
+            <div id="packageDoc" class="prose prose-invert prose-sm max-w-none text-gray-300 max-h-80 overflow-y-auto">
+                <div class="text-gray-500 text-sm">请选择一个部署包</div>
+            </div>
+        </div>
+    </div>
+</div>
