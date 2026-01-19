@@ -633,42 +633,66 @@ function formatFileSize(bytes) {
     return (bytes / 1024 / 1024).toFixed(2) + ' MB';
 }
 
+function normalizeCategory(value) {
+    const cleaned = (value || '').trim();
+    return cleaned || '未分类';
+}
+
+function groupToolsByCategory(tools) {
+    const groups = {};
+    tools.forEach(tool => {
+        const category = normalizeCategory(tool.category);
+        if (!groups[category]) groups[category] = [];
+        groups[category].push(tool);
+    });
+    return Object.entries(groups).sort((a, b) => {
+        if (a[0] === '未分类') return 1;
+        if (b[0] === '未分类') return -1;
+        return a[0].localeCompare(b[0], 'zh-CN');
+    });
+}
+
 function renderAvailableTools() {
     const container = document.getElementById('availableToolsList');
     if (availableTools.length === 0) {
         container.innerHTML = '<div class="text-gray-500 text-sm">暂无可用工具</div>';
         return;
     }
-    
-    const selectedAgent = document.getElementById('toolsAgentSelect').value;
-    
-    container.innerHTML = availableTools.map(tool => `
-        <div class="bg-gray-700 rounded p-3">
-            <div class="flex justify-between items-start">
-                <div>
-                    <div class="font-medium">${escapeHtml(tool.display_name || tool.name)}</div>
-                    <div class="text-xs text-gray-400">${escapeHtml(tool.description || tool.file || '')}</div>
-                    <div class="text-xs text-gray-500 mt-1">
-                        ${tool.size ? `大小: ${formatFileSize(tool.size)}` : ''}
-                        ${tool.created_at ? ` · ${tool.created_at}` : ''}
+
+    const selectedAgent = document.getElementById('toolsAgentSelect').value;    
+
+    container.innerHTML = groupToolsByCategory(availableTools).map(([category, tools]) => `
+        <div class="space-y-2">
+            <div class="text-xs uppercase tracking-wider text-gray-400">${escapeHtml(category)}</div>
+            ${tools.map(tool => `
+                <div class="bg-gray-700 rounded p-3">
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <div class="font-medium">${escapeHtml(tool.display_name || tool.name)}</div>
+                            <div class="text-xs text-gray-400">${escapeHtml(tool.description || tool.file || '')}</div>
+                            <div class="text-xs text-gray-500 mt-1">
+                                ${tool.size ? `大小: ${formatFileSize(tool.size)}` : ''}
+                                ${tool.created_at ? ` · ${tool.created_at}` : ''}
+                            </div>
+                        </div>
+                        <div class="flex space-x-2">
+                            <button onclick="downloadTool('${tool.file}')"
+                                class="bg-gray-600 hover:bg-gray-500 px-3 py-1 rounded text-xs">
+                                下载
+                            </button>
+                            <button onclick="installTool('${tool.name}')"
+                                class="bg-blue-600 hover:bg-blue-700 px-3 py-1 rounded text-xs ${!selectedAgent ? 'opacity-50 cursor-not-allowed' : ''}"
+                                ${!selectedAgent ? 'disabled' : ''}>
+                                安装
+                            </button>
+                            <button onclick="deleteTool('${tool.name}')"
+                                class="bg-red-600 hover:bg-red-700 px-3 py-1 rounded text-xs">
+                                删除
+                            </button>
+                        </div>
                     </div>
                 </div>
-                <div class="flex space-x-2">
-                    <button onclick="downloadTool('${tool.file}')" 
-                        class="bg-gray-600 hover:bg-gray-500 px-3 py-1 rounded text-xs">
-                        下载
-                    </button>
-                    <button onclick="installTool('${tool.name}')" 
-                        class="bg-blue-600 hover:bg-blue-700 px-3 py-1 rounded text-xs ${!selectedAgent ? 'opacity-50 cursor-not-allowed' : ''}"
-                        ${!selectedAgent ? 'disabled' : ''}>
-                        安装
-                    </button>
-                    <button onclick="deleteTool('${tool.name}')" 
-                        class="bg-red-600 hover:bg-red-700 px-3 py-1 rounded text-xs">
-                        删除
-                    </button>
-                </div>
-            </div>
+            `).join('')}
         </div>
     `).join('');
 }
@@ -770,10 +794,11 @@ function clearToolsLog() {
 
 // Tool Upload Functions
 function showUploadToolModal() {
-    document.getElementById('uploadToolModal').classList.remove('hidden');
+    document.getElementById('uploadToolModal').classList.remove('hidden');      
     document.getElementById('uploadToolModal').classList.add('flex');
     document.getElementById('uploadToolName').value = '';
     document.getElementById('uploadToolDesc').value = '';
+    document.getElementById('uploadToolCategory').value = '';
     document.getElementById('uploadToolFile').value = '';
 }
 
@@ -783,10 +808,11 @@ function closeUploadToolModal() {
 }
 
 function uploadTool() {
-    const name = document.getElementById('uploadToolName').value.trim();
-    const desc = document.getElementById('uploadToolDesc').value.trim();
+    const name = document.getElementById('uploadToolName').value.trim();        
+    const desc = document.getElementById('uploadToolDesc').value.trim();        
+    const category = document.getElementById('uploadToolCategory').value.trim();
     const fileInput = document.getElementById('uploadToolFile');
-    
+
     if (!fileInput.files || fileInput.files.length === 0) {
         appendToolsLog('请选择要上传的文件', 'text-red-400');
         return;
@@ -797,6 +823,7 @@ function uploadTool() {
     formData.append('file', file);
     formData.append('name', name || file.name);
     formData.append('description', desc);
+    formData.append('category', category);
     
     appendToolsLog(`正在上传 ${file.name}...`, 'text-blue-400');
     

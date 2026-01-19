@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"remote-manager/pkg/auth"
 	"remote-manager/pkg/config"
 	"remote-manager/pkg/logger"
 	minioutil "remote-manager/pkg/minio"
+	"remote-manager/pkg/tools"
 )
 
 // ToolsAPIHandler 工具管理 API 处理器
@@ -144,11 +146,16 @@ func (h *ToolsAPIHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	toolName := r.FormValue("name")
-	toolDesc := r.FormValue("description")
-	if toolName == "" {
-		toolName = header.Filename
-	}
+	toolMeta := tools.BuildToolMeta(
+		header.Filename,
+		r.FormValue("name"),
+		r.FormValue("description"),
+		strings.TrimSpace(r.FormValue("category")),
+	)
+	toolName := toolMeta.Name
+	toolDesc := toolMeta.Description
+	toolCategory := toolMeta.Category
+	toolDisplayName := toolMeta.DisplayName
 
 	if h.minioCfg.Endpoint == "" {
 		json.NewEncoder(w).Encode(map[string]interface{}{"error": "MinIO not configured"})
@@ -187,6 +194,12 @@ func (h *ToolsAPIHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 			if tm["name"] == toolName {
 				tm["file"] = header.Filename
 				tm["description"] = toolDesc
+				if toolDisplayName != "" {
+					tm["display_name"] = toolDisplayName
+				}
+				if toolCategory != "" {
+					tm["category"] = toolCategory
+				}
 				tm["size"] = header.Size
 				tm["updated_at"] = time.Now().Format("2006-01-02 15:04:05")
 				tools[i] = tm
@@ -196,13 +209,20 @@ func (h *ToolsAPIHandler) handleUpload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !found {
-		tools = append(tools, map[string]interface{}{
+		entry := map[string]interface{}{
 			"name":        toolName,
 			"file":        header.Filename,
 			"description": toolDesc,
 			"size":        header.Size,
 			"created_at":  time.Now().Format("2006-01-02 15:04:05"),
-		})
+		}
+		if toolDisplayName != "" {
+			entry["display_name"] = toolDisplayName
+		}
+		if toolCategory != "" {
+			entry["category"] = toolCategory
+		}
+		tools = append(tools, entry)
 	}
 	toolsConfig["tools"] = tools
 

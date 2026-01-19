@@ -32,6 +32,7 @@ type Tool struct {
 	Type        ToolType `json:"type"`         // 工具类型
 	Version     string   `json:"version"`      // 版本号
 	Description string   `json:"description"`  // 描述
+	Category    string   `json:"category"`     // 分类
 }
 
 // ToolsConfig 工具配置文件
