@@ -5,6 +5,7 @@ let selectedTargets = new Set();
 let agents = [];
 let authEnabled = false;
 let currentUser = null;
+let agentFilter = 'online'; // 默认显示在线
 
 // Authentication
 async function checkAuth() {
@@ -272,31 +273,52 @@ function updateAgentsDetail(agentList) {
 
 function renderAgents() {
     const tbody = document.getElementById('agentsList');
-    if (agents.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" class="px-4 py-8 text-center text-gray-500">暂无 Agent</td></tr>';
+    
+    // 应用筛选
+    let filteredAgents = agents;
+    if (agentFilter === 'online') {
+        filteredAgents = agents.filter(a => a.status === 'online');
+    } else if (agentFilter === 'offline') {
+        filteredAgents = agents.filter(a => a.status !== 'online');
+    }
+    
+    if (filteredAgents.length === 0) {
+        const msg = agentFilter === 'online' ? '暂无在线 Agent' : 
+                    agentFilter === 'offline' ? '暂无离线 Agent' : '暂无 Agent';
+        tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-8 text-center text-gray-500">${msg}</td></tr>`;
         return;
     }
     
-    tbody.innerHTML = agents.map(agent => `
-        <tr class="hover:bg-gray-750">
-            <td class="px-4 py-3 w-16">
+    tbody.innerHTML = filteredAgents.map(agent => `
+        <tr class="hover:bg-gray-750 group">
+            <td class="px-4 py-3 w-12">
                 <span class="w-2 h-2 inline-block rounded-full ${agent.status === 'online' ? 'bg-green-500' : 'bg-red-500'}"></span>
             </td>
-            <td class="px-4 py-3 w-32 font-mono text-sm truncate" title="${escapeHtml(agent.id)}">${escapeHtml(agent.id)}</td>
-            <td class="px-4 py-3 w-40 truncate" title="${escapeHtml(agent.hostname || '-')}">${escapeHtml(agent.hostname || '-')}</td>
-            <td class="px-4 py-3 w-20">
-                <span class="bg-gray-700 px-2 py-1 rounded text-xs">${escapeHtml(agent.group || 'default')}</span>
+            <td class="px-4 py-3 w-28 font-mono text-sm">
+                <div class="flex items-center gap-1">
+                    <span class="truncate" title="${escapeHtml(agent.id)}">${escapeHtml(agent.id)}</span>
+                    <button onclick="copyToClipboard('${escapeHtml(agent.id)}', 'ID')" class="copy-btn text-gray-500 hover:text-primary cursor-pointer" title="复制 ID">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" stroke-width="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" stroke-width="2"/></svg>
+                    </button>
+                </div>
             </td>
+            <td class="px-4 py-3 w-36">
+                <div class="flex items-center gap-1">
+                    <span class="truncate" title="${escapeHtml(agent.hostname || '-')}">${escapeHtml(agent.hostname || '-')}</span>
+                    ${agent.hostname ? `<button onclick="copyToClipboard('${escapeHtml(agent.hostname)}', '主机名')" class="copy-btn text-gray-500 hover:text-primary cursor-pointer" title="复制主机名">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" stroke-width="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" stroke-width="2"/></svg>
+                    </button>` : ''}
+                </div>
+            </td>
+            <td class="px-4 py-3 w-16">
+                <span class="bg-gray-700 px-2 py-0.5 rounded text-xs">${escapeHtml(agent.group || 'default')}</span>
+            </td>
+            <td class="px-4 py-3 w-16 truncate text-xs text-gray-300" title="${escapeHtml(agent.tag || '-')}">${escapeHtml(agent.tag || '-')}</td>
+            <td class="px-4 py-3 w-16 truncate text-xs">${(agent.tags || []).length > 0 ? (agent.tags || []).map(t => `<span class="bg-blue-900/50 text-blue-300 px-1.5 py-0.5 rounded text-xs">${escapeHtml(t)}</span>`).join('') : '-'}</td>
+            <td class="px-4 py-3 w-44 text-sm text-gray-400">${formatTime(agent.last_seen_at)}</td>
             <td class="px-4 py-3 w-24">
-                <span class="text-xs text-gray-300">${escapeHtml(agent.tag || '-')}</span>
-            </td>
-            <td class="px-4 py-3">
-                ${(agent.tags || []).map(t => `<span class="bg-blue-900 text-blue-300 px-2 py-1 rounded text-xs mr-1">${escapeHtml(t)}</span>`).join('') || '-'}
-            </td>
-            <td class="px-4 py-3 w-40 text-sm text-gray-400">${formatTime(agent.last_seen_at)}</td>
-            <td class="px-4 py-3 w-28">
-                <button onclick="openTerminal('${agent.id}')" class="text-blue-400 hover:text-blue-300 text-sm mr-2">终端</button>
-                <button onclick="showAgentMenu('${agent.id}')" class="text-gray-400 hover:text-gray-300 text-sm">管理</button>
+                <button onclick="openTerminal('${escapeHtml(agent.id)}')" class="text-blue-400 hover:text-blue-300 text-sm mr-2 cursor-pointer">终端</button>
+                <button onclick="showAgentMenu('${escapeHtml(agent.id)}')" class="text-gray-400 hover:text-gray-300 text-sm cursor-pointer">管理</button>
             </td>
         </tr>
     `).join('');
@@ -576,6 +598,67 @@ function formatUptime(seconds) {
 
 function showError(msg) {
     appendOutput('Error: ' + msg, 'text-red-400');
+}
+
+function copyToClipboard(text, label) {
+    // 优先使用 Clipboard API，fallback 到 execCommand
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+            showToast(`已复制 ${label}: ${text}`);
+        }).catch(() => {
+            fallbackCopy(text, label);
+        });
+    } else {
+        fallbackCopy(text, label);
+    }
+}
+
+function fallbackCopy(text, label) {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    try {
+        document.execCommand('copy');
+        showToast(`已复制 ${label}: ${text}`);
+    } catch (err) {
+        showToast('复制失败', true);
+    }
+    document.body.removeChild(textarea);
+}
+
+function setAgentFilter(filter) {
+    agentFilter = filter;
+    
+    // 更新按钮样式
+    const filters = ['online', 'offline', 'all'];
+    const colors = { online: 'green', offline: 'red', all: 'blue' };
+    
+    filters.forEach(f => {
+        const btn = document.getElementById('filter' + f.charAt(0).toUpperCase() + f.slice(1));
+        if (f === filter) {
+            btn.className = `px-3 py-1 rounded-lg bg-${colors[f]}-500/20 text-${colors[f]}-400 transition-all duration-150 cursor-pointer`;
+        } else {
+            btn.className = 'px-3 py-1 rounded-lg text-gray-400 hover:bg-gray-700/50 transition-all duration-150 cursor-pointer';
+        }
+    });
+    
+    renderAgents();
+}
+
+function showToast(message, isError = false) {
+    const existing = document.querySelector('.toast');
+    if (existing) existing.remove();
+    
+    const toast = document.createElement('div');
+    toast.className = 'toast';
+    if (isError) toast.style.background = 'rgba(239, 68, 68, 0.9)';
+    toast.textContent = message;
+    document.body.appendChild(toast);
+    
+    setTimeout(() => toast.remove(), 2000);
 }
 
 function showAgentMenu(agentId) {
