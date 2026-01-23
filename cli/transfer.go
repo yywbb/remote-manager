@@ -236,7 +236,17 @@ func (c *Client) notifyAgentDownload(transferID, objectKey, destPath string, fil
 			now := time.Now()
 			elapsed := now.Sub(lastUpdate).Seconds()
 			if elapsed > 0 {
-				speed := float64(prog.Current-lastBytes) / elapsed
+				var speed float64
+				diff := prog.Current - lastBytes
+				if diff > 0 {
+					speed = float64(diff) / elapsed
+				} else if prog.Current == prog.TotalSize {
+					// 完成时显示平均速率
+					totalElapsed := now.Sub(startTime).Seconds()
+					if totalElapsed > 0 {
+						speed = float64(prog.TotalSize) / totalElapsed
+					}
+				}
 				speedStr := formatSpeed(speed)
 
 				// 计算 ETA
@@ -247,7 +257,7 @@ func (c *Client) notifyAgentDownload(transferID, objectKey, destPath string, fil
 					etaStr = fmt.Sprintf(" ETA: %s", formatDuration(etaSec))
 				}
 
-				fmt.Printf("\r  [Progress] %.1f%% (%.2f/%.2f MB) %s%s    ",
+				fmt.Printf("\r  [Progress] %.1f%% (%.2f/%.2f MB) Rate: %s%s    ",
 					prog.Progress, float64(prog.Current)/1024/1024, float64(prog.TotalSize)/1024/1024, speedStr, etaStr)
 				lastUpdate = now
 				lastBytes = prog.Current

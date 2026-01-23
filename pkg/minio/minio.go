@@ -173,7 +173,17 @@ func (c *Client) DownloadFile(ctx context.Context, objectKey, localPath string, 
 				if now.Sub(lastUpdate) >= 200*time.Millisecond || written == objInfo.Size {
 					elapsed := now.Sub(lastUpdate).Seconds()
 					if elapsed > 0 {
-						speed := float64(written-lastBytes) / elapsed
+						var speed float64
+						diff := written - lastBytes
+						if diff > 0 {
+							speed = float64(diff) / elapsed
+						} else if written == objInfo.Size {
+							// 完成时显示平均速率
+							totalElapsed := now.Sub(startTime).Seconds()
+							if totalElapsed > 0 {
+								speed = float64(written) / totalElapsed
+							}
+						}
 						printProgressWithSpeed("Downloading", written, objInfo.Size, speed)
 						lastUpdate = now
 						lastBytes = written
@@ -291,7 +301,7 @@ func printProgressWithSpeed(action string, current, total int64, speedBytesPerSe
 		etaStr = fmt.Sprintf(" ETA: %s", formatDuration(etaSec))
 	}
 
-	fmt.Printf("\r  %s: %s %.1f%% (%.2f/%.2f MB) %s%s    ",
+	fmt.Printf("\r  %s: %s %.1f%% (%.2f/%.2f MB) Rate: %s%s    ",
 		action, bar, percent,
 		float64(current)/1024/1024,
 		float64(total)/1024/1024,
