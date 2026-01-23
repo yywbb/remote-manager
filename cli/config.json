@@ -3,9 +3,9 @@
   "key": "a81f1b407e09d598190e7cd5ca84fcb98aee40bba73e8d7cc77c89542795df4a",
   "target": "AGENT-1L0PXKJV",
   "minio": {
-    "endpoint": "47.96.189.46:9000",
-    "access_key": "D1nQF6MF1z2e0e4N",
-    "secret_key": "WSmD7DmmAFs15sXU1NTaMUpbnmAQna9O",
+    "endpoint": "111.198.70.28:9002",
+    "access_key": "AMXDQKIE15G3p06w",
+    "secret_key": "90uGcjWP79LGBnMH1aHYWcbMgmoIHfORC86rC-rLVPE",
     "bucket": "agents",
     "use_ssl": false
   }

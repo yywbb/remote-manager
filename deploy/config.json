@@ -12,5 +12,12 @@
     "policy_file": "policy.rego",
     "audit_file": "audit_log.json",
     "max_audit_log": 10000
+  },
+  "minio": {
+    "endpoint": "111.198.70.28:9002",
+    "access_key": "AMXDQKIE15G3p06w",
+    "secret_key": "90uGcjWP79LGBnMH1aHYWcbMgmoIHfORC86rC-rLVPE",
+    "bucket": "agents",
+    "use_ssl": false
   }
 }
