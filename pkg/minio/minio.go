@@ -58,6 +58,8 @@ type ProgressReader struct {
 	total      int64
 	current    int64
 	onProgress func(current, total int64)
+	lastUpdate time.Time
+	lastBytes  int64
 }
 
 func (pr *ProgressReader) Read(p []byte) (int, error) {
@@ -84,11 +86,26 @@ func (c *Client) UploadFile(ctx context.Context, localPath, objectKey string, sh
 
 	var reader io.Reader = file
 	if showProgress {
+		startTime := time.Now()
+		var lastUpdate time.Time
+		var lastBytes int64
+
 		reader = &ProgressReader{
-			reader: file,
-			total:  fileInfo.Size(),
+			reader:     file,
+			total:      fileInfo.Size(),
+			lastUpdate: startTime,
+			lastBytes:  0,
 			onProgress: func(current, total int64) {
-				printProgress("Uploading", current, total)
+				now := time.Now()
+				if now.Sub(lastUpdate) >= 200*time.Millisecond || current == total {
+					elapsed := now.Sub(lastUpdate).Seconds()
+					if elapsed > 0 {
+						speed := float64(current-lastBytes) / elapsed
+						printProgressWithSpeed("Uploading", current, total, speed)
+						lastUpdate = now
+						lastBytes = current
+					}
+				}
 			},
 		}
 	}
@@ -138,6 +155,10 @@ func (c *Client) DownloadFile(ctx context.Context, objectKey, localPath string, 
 	// 复制数据（带进度）
 	if showProgress {
 		var written int64
+		startTime := time.Now()
+		lastUpdate := startTime
+		lastBytes := int64(0)
+
 		buf := make([]byte, 32*1024)
 		for {
 			n, readErr := obj.Read(buf)
@@ -147,7 +168,17 @@ func (c *Client) DownloadFile(ctx context.Context, objectKey, localPath string, 
 					return writeErr
 				}
 				written += int64(n)
-				printProgress("Downloading", written, objInfo.Size)
+
+				now := time.Now()
+				if now.Sub(lastUpdate) >= 200*time.Millisecond || written == objInfo.Size {
+					elapsed := now.Sub(lastUpdate).Seconds()
+					if elapsed > 0 {
+						speed := float64(written-lastBytes) / elapsed
+						printProgressWithSpeed("Downloading", written, objInfo.Size, speed)
+						lastUpdate = now
+						lastBytes = written
+					}
+				}
 			}
 			if readErr == io.EOF {
 				break
@@ -229,4 +260,60 @@ func printProgress(action string, current, total int64) {
 		action, bar, percent,
 		float64(current)/1024/1024,
 		float64(total)/1024/1024)
+}
+
+// printProgressWithSpeed 打印带速度的进度条
+func printProgressWithSpeed(action string, current, total int64, speedBytesPerSec float64) {
+	if total <= 0 {
+		return
+	}
+	percent := float64(current) / float64(total) * 100
+	barWidth := 30
+	filled := int(float64(barWidth) * float64(current) / float64(total))
+
+	bar := ""
+	for i := 0; i < barWidth; i++ {
+		if i < filled {
+			bar += "█"
+		} else {
+			bar += "░"
+		}
+	}
+
+	// 格式化速度显示
+	speedStr := formatSpeed(speedBytesPerSec)
+
+	// 计算预计剩余时间
+	etaStr := ""
+	if speedBytesPerSec > 0 && current < total {
+		remaining := total - current
+		etaSec := float64(remaining) / speedBytesPerSec
+		etaStr = fmt.Sprintf(" ETA: %s", formatDuration(etaSec))
+	}
+
+	fmt.Printf("\r  %s: %s %.1f%% (%.2f/%.2f MB) %s%s    ",
+		action, bar, percent,
+		float64(current)/1024/1024,
+		float64(total)/1024/1024,
+		speedStr, etaStr)
+}
+
+// formatSpeed 格式化速度显示
+func formatSpeed(bytesPerSec float64) string {
+	if bytesPerSec >= 1024*1024 {
+		return fmt.Sprintf("%.2f MB/s", bytesPerSec/1024/1024)
+	} else if bytesPerSec >= 1024 {
+		return fmt.Sprintf("%.2f KB/s", bytesPerSec/1024)
+	}
+	return fmt.Sprintf("%.0f B/s", bytesPerSec)
+}
+
+// formatDuration 格式化时间显示
+func formatDuration(seconds float64) string {
+	if seconds < 60 {
+		return fmt.Sprintf("%.0fs", seconds)
+	} else if seconds < 3600 {
+		return fmt.Sprintf("%.0fm%.0fs", seconds/60, float64(int(seconds)%60))
+	}
+	return fmt.Sprintf("%.0fh%.0fm", seconds/3600, float64(int(seconds)%3600)/60)
 }

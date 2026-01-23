@@ -254,6 +254,10 @@ func downloadFromURLWithCallback(url, destPath string, totalSize int64, progress
 	// 带进度下载
 	var written int64
 	var lastReport int64
+	startTime := time.Now()
+	lastUpdate := startTime
+	lastBytes := int64(0)
+
 	buf := make([]byte, 32*1024)
 	for {
 		n, readErr := resp.Body.Read(buf)
@@ -264,7 +268,16 @@ func downloadFromURLWithCallback(url, destPath string, totalSize int64, progress
 			}
 			written += int64(n)
 			if totalSize > 0 {
-				printProgress("Downloading", written, totalSize)
+				now := time.Now()
+				if now.Sub(lastUpdate) >= 200*time.Millisecond || written == totalSize {
+					elapsed := now.Sub(lastUpdate).Seconds()
+					if elapsed > 0 {
+						speed := float64(written-lastBytes) / elapsed
+						printProgressWithSpeed("Downloading", written, totalSize, speed)
+						lastUpdate = now
+						lastBytes = written
+					}
+				}
 				// 每 1MB 或每 5% 广播一次进度
 				if progressCallback != nil && (written-lastReport >= 1024*1024 || written == totalSize) {
 					progressCallback(written, totalSize)
@@ -309,6 +322,62 @@ func printProgress(action string, current, total int64) {
 		float64(total)/1024/1024)
 }
 
+// printProgressWithSpeed 打印带速度的进度条
+func printProgressWithSpeed(action string, current, total int64, speedBytesPerSec float64) {
+	if total <= 0 {
+		return
+	}
+	percent := float64(current) / float64(total) * 100
+	barWidth := 30
+	filled := int(float64(barWidth) * float64(current) / float64(total))
+
+	bar := ""
+	for i := 0; i < barWidth; i++ {
+		if i < filled {
+			bar += "█"
+		} else {
+			bar += "░"
+		}
+	}
+
+	// 格式化速度显示
+	speedStr := formatSpeed(speedBytesPerSec)
+
+	// 计算预计剩余时间
+	etaStr := ""
+	if speedBytesPerSec > 0 && current < total {
+		remaining := total - current
+		etaSec := float64(remaining) / speedBytesPerSec
+		etaStr = fmt.Sprintf(" ETA: %s", formatDuration(etaSec))
+	}
+
+	fmt.Printf("\r  %s: %s %.1f%% (%.2f/%.2f MB) %s%s    ",
+		action, bar, percent,
+		float64(current)/1024/1024,
+		float64(total)/1024/1024,
+		speedStr, etaStr)
+}
+
+// formatSpeed 格式化速度显示
+func formatSpeed(bytesPerSec float64) string {
+	if bytesPerSec >= 1024*1024 {
+		return fmt.Sprintf("%.2f MB/s", bytesPerSec/1024/1024)
+	} else if bytesPerSec >= 1024 {
+		return fmt.Sprintf("%.2f KB/s", bytesPerSec/1024)
+	}
+	return fmt.Sprintf("%.0f B/s", bytesPerSec)
+}
+
+// formatDuration 格式化时间显示
+func formatDuration(seconds float64) string {
+	if seconds < 60 {
+		return fmt.Sprintf("%.0fs", seconds)
+	} else if seconds < 3600 {
+		return fmt.Sprintf("%.0fm%.0fs", seconds/60, float64(int(seconds)%60))
+	}
+	return fmt.Sprintf("%.0fh%.0fm", seconds/3600, float64(int(seconds)%3600)/60)
+}
+
 // UploadToMinIO 通过预签名 URL 上传文件（无需 MinIO 配置）
 func UploadToMinIO(a *core.Agent, msg *core.Message) map[string]interface{} {
 	srcPath := msg.Cmd
@@ -346,12 +415,27 @@ func uploadToURL(url, srcPath string, totalSize int64) error {
 	}
 	defer file.Close()
 
+	startTime := time.Now()
+	lastUpdate := startTime
+	lastBytes := int64(0)
+
 	// 创建带进度的 reader
 	reader := &progressReader{
-		reader: file,
-		total:  totalSize,
+		reader:     file,
+		total:      totalSize,
+		lastUpdate: startTime,
+		lastBytes:  0,
 		onProgress: func(current, total int64) {
-			printProgress("Uploading", current, total)
+			now := time.Now()
+			if now.Sub(lastUpdate) >= 200*time.Millisecond || current == total {
+				elapsed := now.Sub(lastUpdate).Seconds()
+				if elapsed > 0 {
+					speed := float64(current-lastBytes) / elapsed
+					printProgressWithSpeed("Uploading", current, total, speed)
+					lastUpdate = now
+					lastBytes = current
+				}
+			}
 		},
 	}
 
@@ -383,6 +467,8 @@ type progressReader struct {
 	total      int64
 	current    int64
 	onProgress func(current, total int64)
+	lastUpdate time.Time
+	lastBytes  int64
 }
 
 func (pr *progressReader) Read(p []byte) (int, error) {

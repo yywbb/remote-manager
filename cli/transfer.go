@@ -214,6 +214,10 @@ func (c *Client) notifyAgentDownload(transferID, objectKey, destPath string, fil
 	timeout := time.NewTimer(60 * time.Second)
 	defer timeout.Stop()
 
+	startTime := time.Now()
+	lastUpdate := startTime
+	lastBytes := int64(0)
+
 	for {
 		select {
 		case result := <-resultCh:
@@ -229,8 +233,25 @@ func (c *Client) notifyAgentDownload(transferID, objectKey, destPath string, fil
 		case prog := <-progressCh:
 			// 收到进度，重置超时并显示
 			timeout.Reset(60 * time.Second)
-			fmt.Printf("\r  [Progress] %.1f%% (%.2f/%.2f MB)    ",
-				prog.Progress, float64(prog.Current)/1024/1024, float64(prog.TotalSize)/1024/1024)
+			now := time.Now()
+			elapsed := now.Sub(lastUpdate).Seconds()
+			if elapsed > 0 {
+				speed := float64(prog.Current-lastBytes) / elapsed
+				speedStr := formatSpeed(speed)
+
+				// 计算 ETA
+				etaStr := ""
+				if speed > 0 && prog.Current < prog.TotalSize {
+					remaining := prog.TotalSize - prog.Current
+					etaSec := float64(remaining) / speed
+					etaStr = fmt.Sprintf(" ETA: %s", formatDuration(etaSec))
+				}
+
+				fmt.Printf("\r  [Progress] %.1f%% (%.2f/%.2f MB) %s%s    ",
+					prog.Progress, float64(prog.Current)/1024/1024, float64(prog.TotalSize)/1024/1024, speedStr, etaStr)
+				lastUpdate = now
+				lastBytes = prog.Current
+			}
 		case <-timeout.C:
 			return fmt.Errorf("download timeout (no progress for 60s)")
 		}
@@ -376,4 +397,24 @@ func (c *Client) UpdateAgent(agentBinaryPath string) error {
 	case <-time.After(300 * time.Second):
 		return fmt.Errorf("update timeout")
 	}
+}
+
+// formatSpeed 格式化速度显示
+func formatSpeed(bytesPerSec float64) string {
+	if bytesPerSec >= 1024*1024 {
+		return fmt.Sprintf("%.2f MB/s", bytesPerSec/1024/1024)
+	} else if bytesPerSec >= 1024 {
+		return fmt.Sprintf("%.2f KB/s", bytesPerSec/1024)
+	}
+	return fmt.Sprintf("%.0f B/s", bytesPerSec)
+}
+
+// formatDuration 格式化时间显示
+func formatDuration(seconds float64) string {
+	if seconds < 60 {
+		return fmt.Sprintf("%.0fs", seconds)
+	} else if seconds < 3600 {
+		return fmt.Sprintf("%.0fm%.0fs", seconds/60, float64(int(seconds)%60))
+	}
+	return fmt.Sprintf("%.0fh%.0fm", seconds/3600, float64(int(seconds)%3600)/60)
 }
