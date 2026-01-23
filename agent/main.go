@@ -15,18 +15,29 @@ import (
 	"remote-manager/pkg/config"
 	"remote-manager/pkg/crypto"
 	"remote-manager/pkg/proxy"
+	"remote-manager/pkg/version"
 )
 
 func main() {
 	// 禁用 Quick Edit 模式，防止控制台点击导致程序暂停
 	disableQuickEdit()
 
+	showVersion := flag.Bool("version", false, "Show version")
 	configFile := flag.String("config", "", "Config file path")
 	serverURL := flag.String("server", "", "Relay server URL")
 	apiKey := flag.String("key", "", "API Key (for first registration)")
 	agentID := flag.String("id", "", "Agent ID")
 	reconnect := flag.Int("reconnect", 5, "Reconnect interval (seconds)")
 	flag.Parse()
+
+	if *showVersion {
+		info := version.GetInfo()
+		fmt.Printf("Remote Agent v%s\n", info.Version)
+		fmt.Printf("Commit: %s\n", info.GitCommit)
+		fmt.Printf("Build Date: %s\n", info.BuildDate)
+		fmt.Printf("OS/Arch: %s/%s\n", info.OS, info.Arch)
+		return
+	}
 
 	cfgPath := *configFile
 	if cfgPath == "" {
@@ -105,5 +116,9 @@ func main() {
 	}
 
 	agent := core.NewAgent(runtimeCfg, proxyTargets)
+
+	// 启动自动更新器（如果启用）
+	StartAutoUpdater(agent, cfg.AutoUpdate)
+
 	agent.Run(handler.HandleMessage)
 }

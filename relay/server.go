@@ -46,6 +46,7 @@ type RelayServer struct {
 	policy          *policy.Manager
 	minioCfg        config.MinIOConfig
 	minioClient     *minioutil.Client
+	versionRegistry *VersionRegistry
 }
 
 // NewRelayServer 创建中转服务器
@@ -67,6 +68,7 @@ func NewRelayServer(apiKey, keysFile string, log *logger.Logger, minioCfg config
 	}
 	s.loadTrustedKeys()
 	s.initMinIO()
+	s.initVersionRegistry()
 	return s
 }
 
@@ -79,6 +81,22 @@ func (s *RelayServer) initMinIO() {
 	}
 	s.minioClient = client
 	s.log.Info("MinIO client initialized", map[string]interface{}{"endpoint": s.minioCfg.Endpoint})
+}
+
+// initVersionRegistry 初始化版本注册表
+func (s *RelayServer) initVersionRegistry() error {
+	registry, err := LoadVersionRegistry("versions.json")
+	if err != nil {
+		s.log.Warn("Failed to load version registry", map[string]interface{}{"error": err.Error()})
+		// 使用空注册表，不阻止服务启动
+		s.versionRegistry = &VersionRegistry{
+			Releases: make(map[string]*Release),
+		}
+		return nil
+	}
+	s.versionRegistry = registry
+	s.log.Info("Version registry loaded", map[string]interface{}{"latest": registry.LatestVersion})
+	return nil
 }
 
 // loadTrustedKeys 从文件加载受信任的公钥
@@ -133,4 +151,11 @@ func (s *RelayServer) registerKey(key, name, keyType, ip string) {
 	})
 	s.saveTrustedKeys()
 	s.log.Info("Registered key", map[string]interface{}{"name": name, "type": keyType, "ip": ip, "key_prefix": key[:16]})
+}
+
+// RegisterRoutes 注册版本管理路由
+func (s *RelayServer) RegisterRoutes() {
+	http.HandleFunc("/api/version/check", s.handleVersionCheck)
+	http.HandleFunc("/api/version/reload", s.handleVersionReload)
+	http.HandleFunc("/api/version/update", s.handleVersionUpdate)
 }

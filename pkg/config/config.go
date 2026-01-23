@@ -45,6 +45,15 @@ type MinIOConfig struct {
 	UseSSL    bool   `json:"use_ssl"`
 }
 
+// AutoUpdateConfig 自动更新配置
+type AutoUpdateConfig struct {
+	Enabled        bool `json:"enabled"`         // 是否启用自动更新
+	CheckInterval  int  `json:"check_interval"`  // 检查间隔（小时）
+	AutoInstall    bool `json:"auto_install"`    // 自动安装（默认true）
+	AutoRestart    bool `json:"auto_restart"`    // 自动重启（默认false）
+	VerifyChecksum bool `json:"verify_checksum"` // 验证SHA256（默认true）
+}
+
 // ProxyTargetConfig 代理目标配置
 type ProxyTargetConfig struct {
 	ID        string `json:"id"`         // 目标 Agent ID
@@ -63,6 +72,7 @@ type AgentConfig struct {
 	ReconnectSec int                 `json:"reconnect_sec"`
 	MinIO        MinIOConfig         `json:"minio"`
 	ProxyTargets []ProxyTargetConfig `json:"proxy_targets"` // 代理目标列表
+	AutoUpdate   AutoUpdateConfig    `json:"auto_update"`   // 新增
 }
 
 // CLIConfig CLI 客户端配置
@@ -93,6 +103,17 @@ func DefaultMinIOConfig() MinIOConfig {
 	}
 }
 
+// DefaultAutoUpdateConfig 默认自动更新配置
+func DefaultAutoUpdateConfig() AutoUpdateConfig {
+	return AutoUpdateConfig{
+		Enabled:        false, // 默认关闭，需手动启用
+		CheckInterval:  24,    // 每24小时检查一次
+		AutoInstall:    true,  // 自动安装
+		AutoRestart:    false, // 需手动重启
+		VerifyChecksum: true,  // 强制验证
+	}
+}
+
 // DefaultAgentConfig 返回默认 Agent 配置
 func DefaultAgentConfig() *AgentConfig {
 	return &AgentConfig{
@@ -100,6 +121,7 @@ func DefaultAgentConfig() *AgentConfig {
 		IDFile:       ".agent_id",
 		ReconnectSec: 5,
 		MinIO:        DefaultMinIOConfig(),
+		AutoUpdate:   DefaultAutoUpdateConfig(),
 	}
 }
 

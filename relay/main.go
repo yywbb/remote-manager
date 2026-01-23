@@ -16,9 +16,11 @@ import (
 	"remote-manager/pkg/crypto"
 	"remote-manager/pkg/logger"
 	"remote-manager/pkg/policy"
+	"remote-manager/pkg/version"
 )
 
 func main() {
+	showVersion := flag.Bool("version", false, "Show version")
 	configFile := flag.String("config", "config.json", "Config file")
 	port := flag.Int("port", 0, "Port")
 	apiKey := flag.String("key", "", "API Key")
@@ -30,6 +32,15 @@ func main() {
 	tlsKey := flag.String("tls-key", "", "TLS private key file")
 	authEnabled := flag.Bool("auth", false, "Enable Web UI authentication")
 	flag.Parse()
+
+	if *showVersion {
+		info := version.GetInfo()
+		fmt.Printf("Relay Server v%s\n", info.Version)
+		fmt.Printf("Commit: %s\n", info.GitCommit)
+		fmt.Printf("Build Date: %s\n", info.BuildDate)
+		fmt.Printf("OS/Arch: %s/%s\n", info.OS, info.Arch)
+		return
+	}
 
 	cfg, err := config.LoadRelayConfig(*configFile)
 	if err != nil {
@@ -96,6 +107,9 @@ func main() {
 	http.HandleFunc("/ws/client", server.handleClient)
 	http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("OK")) })
 	http.HandleFunc("/metrics", server.metrics.Handler())
+	http.HandleFunc("/api/version/check", server.handleVersionCheck)
+	http.HandleFunc("/api/version/reload", server.handleVersionReload)
+	http.HandleFunc("/api/version/update", server.handleVersionUpdate)
 
 	// 注册 API 路由
 	apiHandler := NewAPIHandler(server, authMgr, log)

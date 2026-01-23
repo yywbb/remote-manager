@@ -1,0 +1,14 @@
+{
+  "latest_version": "1.2.2",
+  "min_version": "1.0.0",
+  "releases": {
+    "windows-amd64": {
+      "version": "1.2.2",
+      "minio_key": "updates/agent_1.2.2_windows_amd64.exe",
+      "checksum": "83e415e6f7417497f6977a94e437d63dd4ef2b76471e2f9c7883cce321d07535",
+      "size": 6940672,
+      "release_notes": "Auto-released version",
+      "force_update": false
+    }
+  }
+}
