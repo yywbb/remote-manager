@@ -29,19 +29,25 @@ type Release struct {
 // Updater 更新器
 type Updater struct {
 	serverURL      string
+	component      string // agent, cli, etc.
 	currentVersion *version.SemVer
 	verifyChecksum bool
 }
 
 // NewUpdater 创建更新器
-func NewUpdater(serverURL string) (*Updater, error) {
+func NewUpdater(serverURL, component string) (*Updater, error) {
 	current, err := version.ParseSemVer(version.Version)
 	if err != nil {
 		return nil, fmt.Errorf("parse current version failed: %w", err)
 	}
 
+	if component == "" {
+		component = "agent"
+	}
+
 	return &Updater{
 		serverURL:      serverURL,
+		component:      component,
 		currentVersion: current,
 		verifyChecksum: true,
 	}, nil
@@ -49,8 +55,8 @@ func NewUpdater(serverURL string) (*Updater, error) {
 
 // CheckForUpdate 检查更新
 func (u *Updater) CheckForUpdate(ctx context.Context) (*Release, error) {
-	url := fmt.Sprintf("%s/api/version/check?current=%s&os=%s&arch=%s",
-		u.serverURL, version.Version, runtime.GOOS, runtime.GOARCH)
+	url := fmt.Sprintf("%s/api/version/check?current=%s&os=%s&arch=%s&component=%s",
+		u.serverURL, version.Version, runtime.GOOS, runtime.GOARCH, u.component)
 
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {

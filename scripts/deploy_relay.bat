@@ -44,6 +44,13 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
+echo [Deploy] Uploading versions.json...
+scp -P 18276 relay\versions.json root@115.190.85.224:/opt/remote-manager-v2/versions.json
+if %errorlevel% neq 0 (
+    echo Upload versions.json failed!
+    exit /b 1
+)
+
 echo [Deploy] Uploading Web UI...
 scp -P 18276 -r relay\web root@115.190.85.224:/opt/remote-manager-v2/
 if %errorlevel% neq 0 (

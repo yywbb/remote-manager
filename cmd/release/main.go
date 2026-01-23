@@ -30,15 +30,22 @@ type Release struct {
 	ForceUpdate  bool   `json:"force_update"`
 }
 
-type VersionRegistry struct {
+// ComponentRegistry 组件版本信息
+type ComponentRegistry struct {
 	LatestVersion string              `json:"latest_version"`
 	MinVersion    string              `json:"min_version"`
 	Releases      map[string]*Release `json:"releases"`
 }
 
+type VersionRegistry struct {
+	ComponentRegistry                    // 默认 (Agent)
+	CLI               *ComponentRegistry `json:"cli,omitempty"`
+}
+
 func main() {
 	version := flag.String("version", "", "Version string (e.g. 1.2.0)")
-	binaryPath := flag.String("file", "", "Path to agent binary")
+	binaryPath := flag.String("file", "", "Path to binary")
+	component := flag.String("component", "agent", "Component type: agent or cli")
 	configFile := flag.String("config", "build/relay_config.json", "Path to relay config (for MinIO creds)")
 	registryPath := flag.String("registry", "relay/versions.json", "Path to versions.json")
 	osName := flag.String("os", "windows", "Target OS")
@@ -77,9 +84,9 @@ func main() {
 	fmt.Printf("Checksum: %s\n", checksum)
 
 	// 2. Upload to MinIO
-	minioKey := fmt.Sprintf("updates/agent_%s_%s_%s.exe", *version, *osName, *arch)
+	minioKey := fmt.Sprintf("updates/%s_%s_%s_%s.exe", *component, *version, *osName, *arch)
 	if *osName != "windows" {
-		minioKey = fmt.Sprintf("updates/agent_%s_%s_%s", *version, *osName, *arch)
+		minioKey = fmt.Sprintf("updates/%s_%s_%s_%s", *component, *version, *osName, *arch)
 	}
 
 	if err := uploadToMinIO(*configFile, *binaryPath, minioKey); err != nil {
@@ -89,7 +96,7 @@ func main() {
 	fmt.Printf("Uploaded to: %s\n", minioKey)
 
 	// 3. Update versions.json
-	if err := updateRegistry(*registryPath, *version, *osName, *arch, minioKey, checksum, size, *notes); err != nil {
+	if err := updateRegistry(*registryPath, *component, *version, *osName, *arch, minioKey, checksum, size, *notes); err != nil {
 		fmt.Printf("Error updating registry: %v\n", err)
 		os.Exit(1)
 	}
@@ -172,7 +179,7 @@ func uploadToMinIO(configPath, filePath, key string) error {
 	return client.UploadFile(context.Background(), filePath, key, true)
 }
 
-func updateRegistry(registryPath, version, osName, arch, minioKey, checksum string, size int64, notes string) error {
+func updateRegistry(registryPath, component, version, osName, arch, minioKey, checksum string, size int64, notes string) error {
 	data, err := os.ReadFile(registryPath)
 	if err != nil {
 		return err
@@ -183,12 +190,25 @@ func updateRegistry(registryPath, version, osName, arch, minioKey, checksum stri
 		return err
 	}
 
-	if registry.Releases == nil {
-		registry.Releases = make(map[string]*Release)
+	var target *ComponentRegistry
+	if component == "cli" {
+		if registry.CLI == nil {
+			registry.CLI = &ComponentRegistry{
+				Releases: make(map[string]*Release),
+			}
+		}
+		target = registry.CLI
+	} else {
+		// Agent (default)
+		target = &registry.ComponentRegistry
+	}
+
+	if target.Releases == nil {
+		target.Releases = make(map[string]*Release)
 	}
 
 	releaseKey := fmt.Sprintf("%s-%s", osName, arch)
-	registry.Releases[releaseKey] = &Release{
+	target.Releases[releaseKey] = &Release{
 		Version:      version,
 		MinIOKey:     minioKey,
 		Checksum:     checksum,
@@ -199,7 +219,8 @@ func updateRegistry(registryPath, version, osName, arch, minioKey, checksum stri
 
 	// Simple logic: update latest version if this is newer or just overwrite it
 	// For now, we assume this release IS the latest
-	registry.LatestVersion = version
+	target.LatestVersion = version
+	target.MinVersion = "1.0.0" // Default min version
 
 	newData, err := json.MarshalIndent(registry, "", "  ")
 	if err != nil {

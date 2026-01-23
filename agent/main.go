@@ -117,8 +117,12 @@ func main() {
 
 	agent := core.NewAgent(runtimeCfg, proxyTargets)
 
-	// 启动自动更新器（如果启用）
-	StartAutoUpdater(agent, cfg.AutoUpdate)
+	// 配置自动更新器
+	scheduler := SetupAutoUpdater(agent, cfg.AutoUpdate)
+	if scheduler != nil {
+		agent.UpdateScheduler = scheduler
+		go scheduler.Start()
+	}
 
 	agent.Run(handler.HandleMessage)
 }

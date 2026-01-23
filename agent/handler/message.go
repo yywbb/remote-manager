@@ -98,11 +98,28 @@ func HandleMessage(a *core.Agent, msg core.Message) {
 			// 如果更新成功，重启 Agent
 			if result["success"] == true {
 				exePath, _ := os.Executable()
-				cmd := exec.Command(exePath)
-				cmd.Stdout = os.Stdout
-				cmd.Stderr = os.Stderr
+				cmd := exec.Command(exePath, os.Args[1:]...)
 				cmd.Start()
-				time.Sleep(500 * time.Millisecond)
+				os.Exit(0)
+			}
+		}(msg)
+	case "check_update":
+		go func(m core.Message) {
+			fmt.Printf("[Update Check] Manual check requested\n")
+			os.Stdout.Sync()
+			result := HandleCheckUpdate(a, &m)
+
+			// Send response BEFORE restarting
+			resp := core.Message{Type: "result", CmdID: m.CmdID, Result: result}
+			a.WriteJSON(resp)
+			os.Stdout.Sync()
+
+			// If restart flag is set, restart agent
+			if val, ok := result["restarting"].(bool); ok && val {
+				time.Sleep(1 * time.Second) // Give time for message to send
+				exePath, _ := os.Executable()
+				cmd := exec.Command(exePath, os.Args[1:]...)
+				cmd.Start()
 				os.Exit(0)
 			}
 		}(msg)

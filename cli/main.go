@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -16,6 +17,7 @@ import (
 
 	"remote-manager/pkg/config"
 	"remote-manager/pkg/crypto"
+	"remote-manager/pkg/updater"
 )
 
 func main() {
@@ -27,6 +29,7 @@ func main() {
 	uploadFile := flag.String("upload", "", "Upload file: local:remote")
 	downloadFile := flag.String("download", "", "Download file: remote:local")
 	updateAgent := flag.String("update", "", "Update remote agent with binary file")
+	upgradeCLI := flag.Bool("upgrade", false, "Upgrade CLI to latest version")
 	flag.Parse()
 
 	cfgPath := *configFile
@@ -52,6 +55,49 @@ func main() {
 		}
 	}
 
+	// CLI 自身更新
+	if *upgradeCLI {
+		u, err := updater.NewUpdater(*serverURL, "cli")
+		if err != nil {
+			fmt.Printf("Failed to create updater: %v\n", err)
+			os.Exit(1)
+		}
+
+		ctx := context.Background()
+		fmt.Println("Checking for updates...")
+		release, err := u.CheckForUpdate(ctx)
+		if err != nil {
+			fmt.Printf("Check failed: %v\n", err)
+			os.Exit(1)
+		}
+
+		if release == nil {
+			fmt.Println("Already up to date.")
+			return
+		}
+
+		fmt.Printf("New version available: %s\n", release.Version)
+		fmt.Printf("Release notes: %s\n", release.ReleaseNotes)
+		fmt.Printf("Downloading (%.2f MB)...\n", float64(release.Size)/1024/1024)
+
+		path, err := u.DownloadUpdate(ctx, release)
+		if err != nil {
+			fmt.Printf("Download failed: %v\n", err)
+			os.Exit(1)
+		}
+		defer os.Remove(path)
+
+		fmt.Printf("Installing...\n")
+		backup, err := u.InstallUpdate(path)
+		if err != nil {
+			fmt.Printf("Install failed: %v\n", err)
+			os.Exit(1)
+		}
+
+		fmt.Printf("Upgraded successfully! Backup: %s\n", backup)
+		return
+	}
+
 	// 使用机器唯一标识作为客户端密钥
 	clientKey, err := crypto.GetMachineKey()
 	if err != nil {
@@ -71,6 +117,19 @@ func main() {
 		fmt.Printf("Connection failed: %v\n", err)
 		os.Exit(1)
 	}
+
+	// 异步检查更新
+	go func() {
+		u, err := updater.NewUpdater(*serverURL, "cli")
+		if err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			release, _ := u.CheckForUpdate(ctx)
+			if release != nil {
+				fmt.Printf("\n[Update] New CLI version available: %s. Run with -upgrade to update.\n", release.Version)
+			}
+		}
+	}()
 
 	// 单命令模式
 	if *execCmd != "" {
@@ -311,12 +370,17 @@ func main() {
 			}
 		case "update":
 			if len(parts) >= 2 {
-				fmt.Println("Updating agent...")
+				// 有参数：推送本地文件更新
+				fmt.Println("Pushing local update to agent...")
 				if err := client.UpdateAgent(parts[1]); err != nil {
 					fmt.Printf("Error: %v\n", err)
 				}
 			} else {
-				fmt.Println("Usage: update <agent_binary_path>")
+				// 无参数：触发远程检查更新
+				fmt.Println("Triggering remote update check...")
+				if err := client.CheckUpdate(); err != nil {
+					fmt.Printf("Error: %v\n", err)
+				}
 			}
 		case "proxy":
 			// proxy <jump> <server> <target> <command...>

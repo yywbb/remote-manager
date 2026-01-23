@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -13,6 +14,7 @@ type Scheduler struct {
 	checkInterval time.Duration
 	autoInstall   bool
 	stopCh        chan struct{}
+	mu            sync.Mutex
 }
 
 // NewScheduler 创建调度器
@@ -33,14 +35,10 @@ func (s *Scheduler) Start() {
 	fmt.Printf("[AutoUpdate] Scheduler started, check interval: %s\n",
 		s.checkInterval)
 
-	// 启动后延迟5分钟再首次检查（避免启动时网络问题）
-	time.Sleep(5 * time.Minute)
-	s.checkAndUpdate()
-
 	for {
 		select {
 		case <-ticker.C:
-			s.checkAndUpdate()
+			s.CheckAndUpdate()
 		case <-s.stopCh:
 			fmt.Println("[AutoUpdate] Scheduler stopped")
 			return
@@ -53,8 +51,11 @@ func (s *Scheduler) Stop() {
 	close(s.stopCh)
 }
 
-// checkAndUpdate 检查并更新
-func (s *Scheduler) checkAndUpdate() {
+// CheckAndUpdate 检查并更新
+func (s *Scheduler) CheckAndUpdate() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 

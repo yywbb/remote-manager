@@ -26,6 +26,7 @@ import (
 	"remote-manager/pkg/command"
 	"remote-manager/pkg/protocol"
 	"remote-manager/pkg/proxy"
+	"remote-manager/pkg/updater"
 )
 
 // Message 使用公共协议定义
@@ -66,6 +67,7 @@ type Agent struct {
 	// 资源请求等待
 	ResourcePending   map[string]chan *Message
 	ResourcePendingMu sync.Mutex
+	UpdateScheduler   *updater.Scheduler
 }
 
 // NewAgent 创建代理实例
@@ -264,6 +266,12 @@ func (a *Agent) Connect() error {
 		conn.Close()
 		return fmt.Errorf("%s", resp.Error)
 	}
+
+	// 首次连接（或重连）成功后，立即检查更新
+	if a.UpdateScheduler != nil {
+		go a.UpdateScheduler.CheckAndUpdate()
+	}
+
 	return nil
 }
 

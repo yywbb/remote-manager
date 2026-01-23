@@ -9,25 +9,20 @@ import (
 	"remote-manager/pkg/updater"
 )
 
-// StartAutoUpdater 启动自动更新器
-func StartAutoUpdater(agent *core.Agent, cfg config.AutoUpdateConfig) {
+// SetupAutoUpdater 设置自动更新器
+func SetupAutoUpdater(agent *core.Agent, cfg config.AutoUpdateConfig) *updater.Scheduler {
 	if !cfg.Enabled {
-		return
+		return nil
 	}
 
-	u, err := updater.NewUpdater(agent.Config.ServerURL)
+	u, err := updater.NewUpdater(agent.Config.ServerURL, "agent")
 	if err != nil {
 		fmt.Printf("[AutoUpdate] Failed to create updater: %v\n", err)
-		return
+		return nil
 	}
 
 	interval := time.Duration(cfg.CheckInterval) * time.Hour
 	scheduler := updater.NewScheduler(u, interval, cfg.AutoInstall)
 
-	// 启动更新调度器
-	go func() {
-		// 启动后等待 10 秒进行首次检查
-		time.Sleep(10 * time.Second)
-		scheduler.Start()
-	}()
+	return scheduler
 }

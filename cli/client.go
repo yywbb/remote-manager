@@ -247,3 +247,48 @@ func (c *Client) ProxyExecute(cmd string, timeout int, jumpAgentID, proxyServer,
 func (c *Client) ListAgents() error {
 	return c.writeJSON(Message{Type: "list_agents"})
 }
+
+// CheckUpdate 检查远程 Agent 更新
+func (c *Client) CheckUpdate() error {
+	cmdID, _ := crypto.GenerateCmdID()
+
+	resultCh := make(chan *Message, 1)
+	c.mu.Lock()
+	c.pending[cmdID] = resultCh
+	c.mu.Unlock()
+
+	defer func() {
+		c.mu.Lock()
+		delete(c.pending, cmdID)
+		c.mu.Unlock()
+	}()
+
+	err := c.writeJSON(Message{
+		Type:     "check_update",
+		CmdID:    cmdID,
+		TargetID: c.targetID,
+	})
+	if err != nil {
+		return err
+	}
+
+	select {
+	case result := <-resultCh:
+		if result.Error != "" {
+			return fmt.Errorf(result.Error)
+		}
+		if result.Result != nil {
+			if stdout, ok := result.Result["stdout"].(string); ok && stdout != "" {
+				fmt.Print(stdout)
+			}
+			if stderr, ok := result.Result["stderr"].(string); ok && stderr != "" {
+				fmt.Printf("[stderr] %s", stderr)
+			}
+		}
+		return nil
+	case <-time.After(300 * time.Second): // 给下载留足够时间
+		return fmt.Errorf("timeout")
+	}
+}
+
+// UpdateAgent 更新远程 Agent

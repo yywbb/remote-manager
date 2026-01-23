@@ -90,7 +90,9 @@ func (s *RelayServer) initVersionRegistry() error {
 		s.log.Warn("Failed to load version registry", map[string]interface{}{"error": err.Error()})
 		// 使用空注册表，不阻止服务启动
 		s.versionRegistry = &VersionRegistry{
-			Releases: make(map[string]*Release),
+			ComponentRegistry: ComponentRegistry{
+				Releases: make(map[string]*Release),
+			},
 		}
 		return nil
 	}

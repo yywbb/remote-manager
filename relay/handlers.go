@@ -348,8 +348,50 @@ func (s *RelayServer) handleClient(w http.ResponseWriter, r *http.Request) {
 			}
 		case "ping":
 			conn.WriteJSON(Message{Type: "pong"})
+		case "check_update":
+			go s.handleCheckUpdate(conn, &msg)
 		}
 	}
 	s.metrics.ClientsOnline.Dec()
 	s.log.Info("Client disconnected")
+}
+
+// handleCheckUpdate 处理检查更新请求
+func (s *RelayServer) handleCheckUpdate(clientConn *websocket.Conn, msg *Message) {
+	targetID := msg.TargetID
+	if targetID == "" {
+		targetID = "default"
+	}
+
+	s.mu.RLock()
+	agentConn, ok := s.agents[targetID]
+	s.mu.RUnlock()
+
+	if !ok {
+		clientConn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Error: fmt.Sprintf("Agent '%s' not connected", targetID)})
+		return
+	}
+
+	resultCh := make(chan *Message, 1)
+	s.mu.Lock()
+	s.pending[msg.CmdID] = resultCh
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, msg.CmdID)
+		s.mu.Unlock()
+	}()
+
+	if err := agentConn.WriteJSON(msg); err != nil {
+		clientConn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Error: "Send to agent failed"})
+		return
+	}
+
+	select {
+	case result := <-resultCh:
+		clientConn.WriteJSON(result)
+	case <-time.After(300 * time.Second):
+		clientConn.WriteJSON(Message{Type: "result", CmdID: msg.CmdID, Error: "Timeout waiting for update check"})
+	}
 }

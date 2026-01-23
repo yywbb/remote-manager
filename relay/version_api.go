@@ -24,12 +24,18 @@ type Release struct {
 	ForceUpdate  bool   `json:"force_update"`
 }
 
-// VersionRegistry 版本注册表
-type VersionRegistry struct {
+// ComponentRegistry 组件版本信息
+type ComponentRegistry struct {
 	LatestVersion string              `json:"latest_version"`
 	MinVersion    string              `json:"min_version"`
-	Releases      map[string]*Release `json:"releases"` // "os-arch" -> Release
-	mu            sync.RWMutex
+	Releases      map[string]*Release `json:"releases"`
+}
+
+// VersionRegistry 版本注册表
+type VersionRegistry struct {
+	ComponentRegistry                     // 默认 (Agent)
+	CLI               *ComponentRegistry  `json:"cli,omitempty"`
+	mu                sync.RWMutex
 }
 
 // LoadVersionRegistry 从文件加载版本信息
@@ -44,16 +50,32 @@ func LoadVersionRegistry(filepath string) (*VersionRegistry, error) {
 		return nil, err
 	}
 
+	// 确保 Map 初始化
+	if registry.Releases == nil {
+		registry.Releases = make(map[string]*Release)
+	}
+
 	return &registry, nil
 }
 
 // GetRelease 获取指定平台的发布版本
-func (vr *VersionRegistry) GetRelease(os, arch string) *Release {
+func (vr *VersionRegistry) GetRelease(component, os, arch string) *Release {
 	vr.mu.RLock()
 	defer vr.mu.RUnlock()
 
+	var target *ComponentRegistry
+	if component == "cli" {
+		target = vr.CLI
+	} else {
+		target = &vr.ComponentRegistry
+	}
+
+	if target == nil || target.Releases == nil {
+		return nil
+	}
+
 	key := fmt.Sprintf("%s-%s", os, arch)
-	return vr.Releases[key]
+	return target.Releases[key]
 }
 
 // ReloadVersionRegistry 重新加载版本注册表
@@ -145,14 +167,19 @@ func (s *RelayServer) handleVersionCheck(w http.ResponseWriter, r *http.Request)
 	currentVersion := r.URL.Query().Get("current")
 	os := r.URL.Query().Get("os")
 	arch := r.URL.Query().Get("arch")
+	component := r.URL.Query().Get("component")
 
 	if currentVersion == "" || os == "" || arch == "" {
 		http.Error(w, "Missing parameters", http.StatusBadRequest)
 		return
 	}
 
+	if component == "" {
+		component = "agent"
+	}
+
 	// 获取对应平台的最新版本
-	release := s.versionRegistry.GetRelease(os, arch)
+	release := s.versionRegistry.GetRelease(component, os, arch)
 	if release == nil {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]interface{}{

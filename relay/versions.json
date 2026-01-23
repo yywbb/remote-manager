@@ -5,10 +5,24 @@
     "windows-amd64": {
       "version": "1.2.2",
       "minio_key": "updates/agent_1.2.2_windows_amd64.exe",
-      "checksum": "83e415e6f7417497f6977a94e437d63dd4ef2b76471e2f9c7883cce321d07535",
-      "size": 6940672,
+      "checksum": "f9f405fbbae41c6c19d2a65f98f45ab7f745d639789d6275c38890d6655c41df",
+      "size": 6947840,
       "release_notes": "Auto-released version",
       "force_update": false
+    }
+  },
+  "cli": {
+    "latest_version": "1.2.2",
+    "min_version": "1.0.0",
+    "releases": {
+      "windows-amd64": {
+        "version": "1.2.2",
+        "minio_key": "updates/cli_1.2.2_windows_amd64.exe",
+        "checksum": "ddc3a18cbba19ed8489234eadea36344ffc0a185407e512dedabbefbc7a63045",
+        "size": 8059904,
+        "release_notes": "Auto-released version",
+        "force_update": false
+      }
     }
   }
 }
