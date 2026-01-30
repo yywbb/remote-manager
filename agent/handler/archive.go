@@ -39,10 +39,18 @@ func HandleExtract(a *core.Agent, cmd string, parts []string) map[string]interfa
 	}
 
 	if !a.Archiver.IsToolAvailable() {
-		return map[string]interface{}{
-			"stderr":     "7za.exe not found. Run 'extract --init' to download it.\n",
-			"returncode": 1,
+		fmt.Println("  7za.exe not found. Attempting to auto-download...")
+		res := InitArchiveTool(a)
+		if rc, ok := res["returncode"].(int); !ok || rc != 0 {
+			if stderr, ok := res["stderr"].(string); ok {
+				return map[string]interface{}{
+					"stderr":     fmt.Sprintf("Auto-download failed: %s", stderr),
+					"returncode": 1,
+				}
+			}
+			return res
 		}
+		fmt.Println("  Auto-download success.")
 	}
 
 	fmt.Printf("  Extracting: %s\n", archivePath)
@@ -104,10 +112,18 @@ func HandleCompress(a *core.Agent, cmd string, parts []string) map[string]interf
 	}
 
 	if !a.Archiver.IsToolAvailable() {
-		return map[string]interface{}{
-			"stderr":     "7za.exe not found. Run 'compress --init' to download it.\n",
-			"returncode": 1,
+		fmt.Println("  7za.exe not found. Attempting to auto-download...")
+		res := InitArchiveTool(a)
+		if rc, ok := res["returncode"].(int); !ok || rc != 0 {
+			if stderr, ok := res["stderr"].(string); ok {
+				return map[string]interface{}{
+					"stderr":     fmt.Sprintf("Auto-download failed: %s", stderr),
+					"returncode": 1,
+				}
+			}
+			return res
 		}
+		fmt.Println("  Auto-download success.")
 	}
 
 	fmt.Printf("  Compressing: %s -> %s\n", srcPath, destPath)
