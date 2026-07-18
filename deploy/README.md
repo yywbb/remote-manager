@@ -61,7 +61,7 @@ GOOS=linux GOARCH=amd64 go build -o deploy/cli/cli ./cli
   "proxy_targets": {
     "internal": {
       "server": "http://内网Relay地址:8852",  ← 修改为实际内网Relay地址
-      "key": "internal-api-key-12345"
+      "key": "YOUR_PROXY_AGENT_KEY"
     }
   }
 }
@@ -72,7 +72,7 @@ GOOS=linux GOARCH=amd64 go build -o deploy/cli/cli ./cli
 ```json
 {
   "server": "http://内网Relay地址:8852",  ← 修改为实际内网Relay地址
-  "key": "internal-api-key-12345",
+  "key": "YOUR_PROXY_AGENT_KEY",
   "agent_id": "target-agent-B"
 }
 ```
@@ -122,8 +122,23 @@ pwd
 
 | 组件 | 网络要求 |
 |------|----------|
-| 云端 Relay | 公网 IP，开放 8851 端口 |
-| Agent-A | 能访问云端 Relay + 内网 Relay |
+| 云端 Relay | 公网仅开放 80/443；迁移完成后 8851 仅允许本机 Nginx 回环访问 |
+| Agent-A | 能通过 HTTPS/443 访问云端 Relay，并能访问内网 Relay |
 | 内网 Relay | 内网可访问，开放 8852 端口 |
 | Agent-B | 能访问内网 Relay |
-| CLI | 能访问云端 Relay + MinIO |
+| CLI | 能通过 HTTPS/443 访问云端 Relay，并能访问 MinIO |
+
+## 公网 Relay HTTPS
+
+生产环境应通过 HTTPS/WSS 暴露云端 Relay，而不是让 Agent 和 CLI 直接连接
+明文的 8851 端口。`nginx-relay/` 提供 `relay.svc.lanchihub.com` 的版本化
+Nginx 站点、首次证书引导、验证和回滚脚本。部署步骤见
+[`nginx-relay/README.md`](nginx-relay/README.md)。
+
+从明文 Relay 迁移时必须逐台处理：先用不同 Agent ID 启动 HTTPS canary，
+验证命令和退出码，再备份并原子更新正式配置，重启后至少观察两个 30 秒心跳
+周期。离线 Agent 尚未迁移时可以临时保留 8851，但不得据此宣布切换完成。
+最后一台 Agent 和所有 CLI 都改用 HTTPS 后，删除云安全组的公网 TCP 8851
+规则，并再次验证 HTTPS 健康检查、WSS 命令通道和回滚入口。如果安全组仍有
+覆盖 8851 的宽端口规则，使用 [`relay-firewall/`](relay-firewall/README.md)
+在 Relay 主机上精确拒绝非回环 TCP 8851，而不是删除其他业务规则。

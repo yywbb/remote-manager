@@ -1,18 +1,18 @@
 {
-  "server": "http://115.190.85.224:8851",
-  "key": "a81f1b407e09d598190e7cd5ca84fcb98aee40bba73e8d7cc77c89542795df4a",
+  "server": "https://relay.svc.lanchihub.com",
+  "key": "YOUR_API_KEY",
   "agent_id": "jump-agent-A",
   "minio": {
-    "endpoint": "115.190.85.224:9000",
-    "access_key": "minioadmin",
-    "secret_key": "minioadmin",
+    "endpoint": "111.198.70.27:9002",
+    "access_key": "YOUR_MINIO_ACCESS_KEY",
+    "secret_key": "YOUR_MINIO_SECRET_KEY",
     "bucket": "remote-manager",
     "use_ssl": false
   },
   "proxy_targets": {
     "internal": {
       "server": "http://192.168.1.100:8852",
-      "key": "internal-api-key-12345"
+      "key": "YOUR_PROXY_AGENT_KEY"
     }
   }
 }

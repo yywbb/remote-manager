@@ -7,13 +7,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 
 	"remote-manager/pkg/auth"
 	"remote-manager/pkg/config"
-	"remote-manager/pkg/crypto"
 	"remote-manager/pkg/logger"
 	"remote-manager/pkg/policy"
 	"remote-manager/pkg/version"
@@ -22,6 +23,7 @@ import (
 func main() {
 	showVersion := flag.Bool("version", false, "Show version")
 	configFile := flag.String("config", "config.json", "Config file")
+	listenAddress := flag.String("listen-address", "", "Listen address (for example 127.0.0.1)")
 	port := flag.Int("port", 0, "Port")
 	apiKey := flag.String("key", "", "API Key")
 	keysFile := flag.String("keys", "", "Trusted keys file")
@@ -72,13 +74,13 @@ func main() {
 	if *keysFile == "" {
 		*keysFile = cfg.KeysFile
 	}
-	if *apiKey == "" {
-		*apiKey, err = crypto.GenerateAPIKey()
-		if err != nil {
-			log.Errorf("Failed to generate API key: %v", err)
-			os.Exit(1)
-		}
-		log.Info("Generated API Key", map[string]interface{}{"key": *apiKey})
+	if *listenAddress == "" {
+		*listenAddress = cfg.ListenAddress
+	}
+	*apiKey, err = requireAPIKey(*apiKey)
+	if err != nil {
+		log.Errorf("Invalid Relay authentication configuration: %v", err)
+		os.Exit(1)
 	}
 
 	server := NewRelayServer(*apiKey, *keysFile, log, cfg.MinIO)
@@ -163,7 +165,7 @@ func main() {
 		})
 	}
 
-	addr := fmt.Sprintf(":%d", *port)
+	addr := buildListenAddress(*listenAddress, *port)
 	useTLS := *tlsEnabled || cfg.TLS.Enabled
 	certFile := *tlsCert
 	keyFile := *tlsKey
@@ -179,16 +181,44 @@ func main() {
 			log.Errorf("TLS enabled but certificate or key file not specified")
 			os.Exit(1)
 		}
-		log.Info("Relay Server starting with TLS", map[string]interface{}{"port": *port, "api_key": *apiKey, "cert": certFile})
+		logRelayStartup(log, addr, true, certFile)
 		if err := http.ListenAndServeTLS(addr, certFile, keyFile, nil); err != nil {
 			log.Errorf("Server failed: %v", err)
 			os.Exit(1)
 		}
 	} else {
-		log.Info("Relay Server starting", map[string]interface{}{"port": *port, "api_key": *apiKey})
+		logRelayStartup(log, addr, false, "")
 		if err := http.ListenAndServe(addr, nil); err != nil {
 			log.Errorf("Server failed: %v", err)
 			os.Exit(1)
 		}
 	}
+}
+
+func requireAPIKey(apiKey string) (string, error) {
+	if apiKey == "" {
+		return "", fmt.Errorf("API key is required; set config key, -key, or RELAY_API_KEY")
+	}
+	return apiKey, nil
+}
+
+func buildListenAddress(listenAddress string, port int) string {
+	host := strings.TrimSpace(listenAddress)
+	if host == "" {
+		return ":" + strconv.Itoa(port)
+	}
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+func logRelayStartup(log *logger.Logger, addr string, useTLS bool, certFile string) {
+	fields := map[string]interface{}{"listen_address": addr}
+	if useTLS {
+		fields["cert"] = certFile
+		log.Info("Relay Server starting with TLS", fields)
+		return
+	}
+	log.Info("Relay Server starting", fields)
 }

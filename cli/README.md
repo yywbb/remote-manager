@@ -36,7 +36,7 @@ copy ..\cli\config.json .
 
 ```json
 {
-  "server": "http://relay-server:8851",
+  "server": "https://relay.example.com",
   "key": "your-api-key",
   "target": "",
   "minio": {
@@ -65,7 +65,7 @@ copy ..\cli\config.json .
 ./cli.exe
 
 # 或通过命令行指定
-./cli.exe -server http://115.190.85.224:8851 -key YOUR_API_KEY
+./cli.exe -server https://relay.svc.lanchihub.com -key YOUR_API_KEY
 ```
 
 首次连接成功后，机器标识会自动注册到服务器，后续连接无需再提供 API Key。
@@ -80,7 +80,7 @@ copy ..\cli\config.json .
 
 | 参数 | 说明 | 示例 |
 |------|------|------|
-| `-server` | 中转服务器地址 | `-server http://1.2.3.4:8851` |
+| `-server` | 中转服务器地址 | `-server https://relay.example.com` |
 | `-key` | API Key（首次注册） | `-key abc123...` |
 | `-target` | 目标 Agent ID | `-target AGENT-ABC123` |
 | `-config` | 配置文件路径 | `-config /path/to/config.json` |
@@ -101,7 +101,7 @@ copy ..\cli\config.json .
 ```
 ============================================================
   Remote CLI
-  Server: http://115.190.85.224:8851
+  Server: https://relay.svc.lanchihub.com
   Target: AGENT-ABC123
 ============================================================
   Type 'help' for commands

@@ -72,7 +72,7 @@ func (c *Client) ProxyUpload(localPath, remotePath string, jumpAgentID, proxySer
 	select {
 	case result := <-resultCh:
 		if result.Error != "" {
-			return fmt.Errorf(result.Error)
+			return fmt.Errorf("%s", result.Error)
 		}
 		fmt.Printf("Proxy upload complete: %s\n", remotePath)
 		return nil
@@ -120,7 +120,7 @@ func (c *Client) ProxyDownload(remotePath, localPath string, jumpAgentID, proxyS
 	select {
 	case result = <-resultCh:
 		if result.Error != "" {
-			return fmt.Errorf(result.Error)
+			return fmt.Errorf("%s", result.Error)
 		}
 	case <-time.After(5 * time.Minute):
 		return fmt.Errorf("proxy download timeout")
@@ -222,7 +222,7 @@ func (c *Client) notifyAgentDownload(transferID, objectKey, destPath string, fil
 		select {
 		case result := <-resultCh:
 			if result.Error != "" {
-				return fmt.Errorf(result.Error)
+				return fmt.Errorf("%s", result.Error)
 			}
 			if result.Result != nil {
 				if stdout, ok := result.Result["stdout"].(string); ok {
@@ -311,7 +311,7 @@ func (c *Client) Download(remotePath, localPath string) error {
 	select {
 	case result := <-resultCh:
 		if result.Error != "" {
-			return fmt.Errorf(result.Error)
+			return fmt.Errorf("%s", result.Error)
 		}
 	case <-time.After(300 * time.Second):
 		return fmt.Errorf("upload timeout")
@@ -395,7 +395,7 @@ func (c *Client) UpdateAgent(agentBinaryPath string) error {
 	select {
 	case result := <-resultCh:
 		if result.Error != "" {
-			return fmt.Errorf(result.Error)
+			return fmt.Errorf("%s", result.Error)
 		}
 		if result.Result != nil {
 			if stdout, ok := result.Result["stdout"].(string); ok {

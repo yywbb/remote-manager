@@ -1,5 +1,5 @@
 {
-  "server": "http://115.190.85.224:8851",
-  "key": "a81f1b407e09d598190e7cd5ca84fcb98aee40bba73e8d7cc77c89542795df4a",
+  "server": "https://relay.svc.lanchihub.com",
+  "key": "YOUR_API_KEY",
   "target": "AGENT-1L0PXKJV"
 }

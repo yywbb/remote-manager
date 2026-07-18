@@ -29,6 +29,7 @@ type Client struct {
 	clientKey    string
 	targetID     string
 	conn         *websocket.Conn
+	dialer       *websocket.Dialer
 	localCwd     string
 	remoteCwd    string // 远程当前目录
 	agentBaseDir string // Agent 安装目录（安全边界）
@@ -81,7 +82,11 @@ func (c *Client) Connect() error {
 	wsURL = strings.Replace(wsURL, "https://", "wss://", 1)
 	wsURL += "/ws/client"
 
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	dialer := c.dialer
+	if dialer == nil {
+		dialer = websocket.DefaultDialer
+	}
+	conn, _, err := dialer.Dial(wsURL, nil)
 	if err != nil {
 		return err
 	}
@@ -96,7 +101,7 @@ func (c *Client) Connect() error {
 	}
 	if resp.Error != "" {
 		conn.Close()
-		return fmt.Errorf(resp.Error)
+		return fmt.Errorf("%s", resp.Error)
 	}
 
 	go c.receiveLoop()
@@ -275,7 +280,7 @@ func (c *Client) CheckUpdate() error {
 	select {
 	case result := <-resultCh:
 		if result.Error != "" {
-			return fmt.Errorf(result.Error)
+			return fmt.Errorf("%s", result.Error)
 		}
 		if result.Result != nil {
 			if stdout, ok := result.Result["stdout"].(string); ok && stdout != "" {

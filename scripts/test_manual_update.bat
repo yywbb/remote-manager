@@ -6,14 +6,14 @@ start /B relay.exe -config relay_config.json -port 8851 > relay.log 2>&1
 timeout /t 5 >nul
 
 echo Starting Agent...
-start /B agent.exe -server http://localhost:8851 -id test-agent -key a81f1b407e09d598190e7cd5ca84fcb98aee40bba73e8d7cc77c89542795df4a > agent.log 2>&1
+start /B agent.exe -server http://localhost:8851 -id test-agent -key YOUR_API_KEY > agent.log 2>&1
 timeout /t 5 >nul
 
 echo Running CLI update check...
 (
 echo update
 echo exit
-) | cli.exe -server http://localhost:8851 -target test-agent -key a81f1b407e09d598190e7cd5ca84fcb98aee40bba73e8d7cc77c89542795df4a
+) | cli.exe -server http://localhost:8851 -target test-agent -key YOUR_API_KEY
 
 echo.
 echo Stopping processes...
