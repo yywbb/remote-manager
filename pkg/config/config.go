@@ -11,11 +11,12 @@ import (
 
 // RelayConfig Relay 服务器配置
 type RelayConfig struct {
-	Port     int    `json:"port"`
-	Key      string `json:"key"`
-	KeysFile string `json:"keys_file"`
-	LogFile  string `json:"log_file"`
-	TLS      struct {
+	ListenAddress string `json:"listen_address"`
+	Port          int    `json:"port"`
+	Key           string `json:"key"`
+	KeysFile      string `json:"keys_file"`
+	LogFile       string `json:"log_file"`
+	TLS           struct {
 		Enabled  bool   `json:"enabled"`
 		CertFile string `json:"cert_file"`
 		KeyFile  string `json:"key_file"`
@@ -95,11 +96,7 @@ func DefaultRelayConfig() *RelayConfig {
 // DefaultMinIOConfig 返回默认 MinIO 配置
 func DefaultMinIOConfig() MinIOConfig {
 	return MinIOConfig{
-		Endpoint:  "115.190.85.224:19000",
-		AccessKey: "minio",
-		SecretKey: "nKmn43JAjJy6xzhn",
-		Bucket:    "remote-manager",
-		UseSSL:    false,
+		Bucket: "remote-manager",
 	}
 }
 
@@ -185,6 +182,9 @@ func loadJSON(file string, v interface{}) error {
 
 // applyRelayEnv 应用环境变量覆盖 Relay 配置
 func applyRelayEnv(cfg *RelayConfig) {
+	if listenAddress := os.Getenv("RELAY_LISTEN_ADDRESS"); listenAddress != "" {
+		cfg.ListenAddress = listenAddress
+	}
 	if port := os.Getenv("RELAY_PORT"); port != "" {
 		if p, err := strconv.Atoi(port); err == nil {
 			cfg.Port = p

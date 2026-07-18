@@ -1,5 +1,5 @@
 {
   "server": "http://192.168.1.100:8852",
-  "key": "internal-api-key-12345",
+  "key": "YOUR_PROXY_AGENT_KEY",
   "agent_id": "target-agent-B"
 }

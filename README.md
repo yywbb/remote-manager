@@ -63,30 +63,30 @@ build/relay          # Linux Relay
 
 ```bash
 cd build
-./relay -port 8851 -config ../relay/config.json
-# 首次运行会生成 API Key，请保存
+./relay -listen-address 127.0.0.1 -port 8851 -key YOUR_API_KEY -config ../relay/config.json
 ```
 
-访问 `http://localhost:8851` 打开 Web 管理界面。
+本机开发时可访问 `http://localhost:8851`。生产环境必须配置明确的 API Key，
+并通过 HTTPS/WSS 入口访问；不要直接暴露明文 8851。
 
 ### 3. 运行 Agent
 
 ```bash
 # 首次运行（注册公钥）
-./build/agent.exe -server http://relay-server:8851 -key YOUR_API_KEY
+./build/agent.exe -server https://relay.example.com -key YOUR_API_KEY
 
 # 之后运行（自动使用公钥认证）
-./build/agent.exe -server http://relay-server:8851
+./build/agent.exe -server https://relay.example.com
 ```
 
 ### 4. 使用 CLI
 
 ```bash
 # 首次运行（注册公钥）
-./build/cli.exe -server http://relay-server:8851 -key YOUR_API_KEY
+./build/cli.exe -server https://relay.example.com -key YOUR_API_KEY
 
 # 之后运行
-./build/cli.exe -server http://relay-server:8851
+./build/cli.exe -server https://relay.example.com
 ```
 
 ## 命令行参数
@@ -95,8 +95,9 @@ cd build
 
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
+| `-listen-address` | 监听地址；Nginx 反代时使用 127.0.0.1 | 所有地址 |
 | `-port` | 监听端口 | 8851 |
-| `-key` | API Key | 自动生成 |
+| `-key` | API Key | 必须通过配置、参数或环境变量提供 |
 | `-keys` | 受信任公钥文件 | trusted_keys.json |
 | `-config` | 配置文件 | config.json |
 | `-log` | 日志文件 | - |
@@ -132,7 +133,7 @@ cd build
 
 ```json
 {
-  "server": "http://relay-server:8851",
+  "server": "https://relay.example.com",
   "key": "your-api-key",
   "tag": "生产环境"
 }
@@ -144,7 +145,7 @@ cd build
 
 ```json
 {
-  "server": "http://relay-server:8851",
+  "server": "https://relay.example.com",
   "key": "your-api-key",
   "minio": {
     "endpoint": "minio-server:9000",
@@ -162,6 +163,7 @@ cd build
 
 ```json
 {
+  "listen_address": "127.0.0.1",
   "port": 8851,
   "key": "your-api-key",
   "keys_file": "trusted_keys.json",
@@ -191,6 +193,7 @@ cd build
 
 | 变量 | 说明 |
 |------|------|
+| `RELAY_LISTEN_ADDRESS` | Relay 监听地址 |
 | `RELAY_PORT` | Relay 端口 |
 | `RELAY_API_KEY` | Relay API Key |
 | `RELAY_TLS_ENABLED` | 启用 TLS (true/1) |
@@ -346,7 +349,7 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 ```
 ┌─────────────┐      ┌─────────────┐      ┌─────────────┐      ┌─────────────┐
 │  本机 CLI   │ ───> │  云端 Relay │ ───> │  A 跳板机   │ ───> │  B 内网机   │
-│             │  WS  │   (公网)    │  WS  │   (Agent)   │  WS  │   (Agent)   │
+│             │ WSS  │   (公网)    │ WSS  │   (Agent)   │  WS  │   (Agent)   │
 └─────────────┘      └─────────────┘      └─────────────┘      └─────────────┘
                                                 ↓
                                           内网 Relay 服务器
@@ -358,7 +361,7 @@ RELAY_TLS_ENABLED=true RELAY_TLS_CERT=server.crt RELAY_TLS_KEY=server.key ./rela
 
 ```json
 {
-  "server": "http://公网relay:8851",
+  "server": "https://relay.svc.lanchihub.com",
   "proxy_targets": [
     {
       "id": "内网机B",

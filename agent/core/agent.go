@@ -56,6 +56,7 @@ type ChunkInfo struct {
 type Agent struct {
 	Config       *RuntimeConfig
 	Conn         *websocket.Conn
+	dialer       *websocket.Dialer
 	ConnMu       sync.Mutex
 	Cwd          string
 	Chunks       map[string]*ChunkInfo
@@ -115,7 +116,7 @@ func (a *Agent) RequestResource(resourceType, resourceName string, timeout time.
 	select {
 	case resp := <-resultCh:
 		if resp.Error != "" {
-			return "", fmt.Errorf(resp.Error)
+			return "", fmt.Errorf("%s", resp.Error)
 		}
 		if resp.PresignedURL == "" {
 			return "", fmt.Errorf("no presigned URL in response")
@@ -234,7 +235,10 @@ func (a *Agent) Connect() error {
 	if err != nil {
 		return err
 	}
-	dialer := websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	dialer := a.dialer
+	if dialer == nil {
+		dialer = &websocket.Dialer{HandshakeTimeout: 10 * time.Second}
+	}
 	conn, _, err := dialer.Dial(u.String(), nil)
 	if err != nil {
 		return err

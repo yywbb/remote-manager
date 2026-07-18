@@ -24,10 +24,10 @@
 
 ```bash
 # 基本用法
-agent.exe -server http://relay-server:8851 -key YOUR_API_KEY
+agent.exe -server https://relay.example.com -key YOUR_API_KEY
 
 # 指定 Agent ID
-agent.exe -server http://relay-server:8851 -key YOUR_API_KEY -id deploy-server
+agent.exe -server https://relay.example.com -key YOUR_API_KEY -id deploy-server
 ```
 
 ## 配置文件
@@ -36,7 +36,7 @@ agent.exe -server http://relay-server:8851 -key YOUR_API_KEY -id deploy-server
 
 ```json
 {
-  "server": "http://relay-server:8851",
+  "server": "https://relay.example.com",
   "key": "your-api-key",
   "agent_id": "my-agent"
 }
@@ -50,6 +50,7 @@ agent.exe -server http://relay-server:8851 -key YOUR_API_KEY -id deploy-server
 | `proxy_targets` | 代理目标配置 | 可选 |
 
 > **注意**: Agent 无需 MinIO 配置。文件传输和工具下载通过 Relay 生成的预签名 URL 完成。
+> 生产环境必须使用 `https://`（Agent 会转换为 WSS）；明文 HTTP 仅限本机或隔离测试网络。
 
 ## 命令行参数
 

@@ -5,8 +5,8 @@ echo Stopping old Agent...
 taskkill /F /IM agent.exe >nul 2>&1
 timeout /t 2 >nul
 
-set SERVER=http://115.190.85.224:8851
-set KEY=a81f1b407e09d598190e7cd5ca84fcb98aee40bba73e8d7cc77c89542795df4a
+set SERVER=https://relay.svc.lanchihub.com
+set KEY=YOUR_API_KEY
 set AGENT_ID=test-ops-agent-%RANDOM%
 
 echo Starting Agent (%AGENT_ID%)...

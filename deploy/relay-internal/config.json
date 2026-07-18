@@ -1,5 +1,5 @@
 {
   "port": 8852,
-  "api_key": "internal-api-key-12345",
+  "api_key": "YOUR_PROXY_AGENT_KEY",
   "log_level": "info"
 }

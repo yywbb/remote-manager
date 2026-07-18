@@ -160,6 +160,14 @@ func main() {
 			if stderr, ok := result.Result["stderr"].(string); ok && stderr != "" {
 				fmt.Print(stderr)
 			}
+			if remoteError, ok := remoteResultError(result.Result); ok {
+				fmt.Fprintf(os.Stderr, "Error: %s\n", remoteError)
+				os.Exit(1)
+			}
+			if remoteCode, ok := remoteExitCode(result.Result); ok && remoteCode != 0 {
+				fmt.Fprintf(os.Stderr, "[exit: %d]\n", remoteCode)
+				os.Exit(processExitCode(remoteCode))
+			}
 		}
 		return
 	}
@@ -490,6 +498,9 @@ func main() {
 				}
 				if stderr, ok := result.Result["stderr"].(string); ok && stderr != "" {
 					fmt.Printf("[stderr] %s", stderr)
+				}
+				if remoteError, ok := remoteResultError(result.Result); ok {
+					fmt.Printf("[error] %s\n", remoteError)
 				}
 				if rc, ok := result.Result["returncode"].(float64); ok && rc != 0 {
 					fmt.Printf("[exit: %d]\n", int(rc))

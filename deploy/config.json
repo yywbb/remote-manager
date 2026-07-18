@@ -1,6 +1,6 @@
 {
   "port": 8851,
-  "key": "a81f1b407e09d598190e7cd5ca84fcb98aee40bba73e8d7cc77c89542795df4a",
+  "key": "YOUR_API_KEY",
   "keys_file": "trusted_keys.json",
   "auth": {
     "enabled": true,
@@ -14,9 +14,9 @@
     "max_audit_log": 10000
   },
   "minio": {
-    "endpoint": "111.198.70.28:9002",
-    "access_key": "AMXDQKIE15G3p06w",
-    "secret_key": "90uGcjWP79LGBnMH1aHYWcbMgmoIHfORC86rC-rLVPE",
+    "endpoint": "111.198.70.27:9002",
+    "access_key": "YOUR_MINIO_ACCESS_KEY",
+    "secret_key": "YOUR_MINIO_SECRET_KEY",
     "bucket": "agents",
     "use_ssl": false
   }
